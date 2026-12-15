@@ -1,6 +1,7 @@
 package com.nounish.launcher
 
 import com.nounish.launcher.data.CachedNounsAuction
+import com.nounish.launcher.data.FeedCacheSnapshot
 import com.nounish.launcher.data.LauncherSettings
 import com.nounish.launcher.data.NounsAuction
 import com.nounish.launcher.data.NounsImageCache
@@ -18,8 +19,9 @@ class NounsAuctionTest {
     @Test
     fun testLauncherSettingsDefaults() {
         val settings = LauncherSettings()
-        assertNull(settings.cachedNounsAuction)
-        assertEquals(0L, settings.cachedNounsAuctionTimestamp)
+        val cache = FeedCacheSnapshot()
+        assertNull(cache.nounsAuction)
+        assertEquals(0L, cache.nounsAuctionTimestamp)
         assertEquals("auto_rotate", settings.nounsDisplayMode)
         assertEquals("auction", settings.topRightCard)
         assertEquals("top_right", settings.nounsAuctionPosition)

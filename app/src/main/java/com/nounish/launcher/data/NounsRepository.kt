@@ -3,13 +3,9 @@ package com.nounish.launcher.data
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.math.RoundingMode
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
 
 data class NounsAuction(
@@ -317,29 +313,8 @@ class NounsRepository {
         }
     }
 
-    private fun postJsonRpc(rpcUrl: String, payloadJson: String, timeoutMs: Int = 7_000): String? {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(rpcUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("User-Agent", "NounishLauncher/1.0")
-            }
-            conn.outputStream.use { it.write(payloadJson.toByteArray(Charsets.UTF_8)) }
-            if (conn.responseCode == HttpURLConnection.HTTP_OK) {
-                BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
-            } else {
-                null
-            }
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn?.disconnect()
-        }
-    }
+    private fun postJsonRpc(rpcUrl: String, payloadJson: String, timeoutMs: Int = 7_000): String? =
+        SimpleHttpClient.postJson(rpcUrl, payloadJson, connectTimeoutMs = timeoutMs, readTimeoutMs = timeoutMs)
 
     private fun fetchCandidatesPageViaRpc(limit: Int, pageKey: String? = null): CandidatesPage {
         val rpcUrl = "https://eth-mainnet.g.alchemy.com/v2/K0Oex8ponc-8nl61tthZj"
@@ -363,23 +338,8 @@ class NounsRepository {
             put("params", org.json.JSONArray(listOf(paramsObj)))
         }
 
-        val transfersConn = (URL(rpcUrl).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 7_000
-            readTimeout = 7_000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("User-Agent", "NounishLauncher/1.0")
-        }
-        transfersConn.outputStream.use { it.write(transferPayload.toString().toByteArray()) }
-
-        if (transfersConn.responseCode != HttpURLConnection.HTTP_OK) {
-            transfersConn.disconnect()
-            return CandidatesPage(emptyList(), null)
-        }
-
-        val transfersJson = BufferedReader(InputStreamReader(transfersConn.inputStream)).use { it.readText() }
-        transfersConn.disconnect()
+        val transfersJson = postJsonRpc(rpcUrl, transferPayload.toString(), timeoutMs = 7_000)
+            ?: return CandidatesPage(emptyList(), null)
 
         val transfersRoot = JSONObject(transfersJson)
         val resultObj = transfersRoot.optJSONObject("result") ?: return CandidatesPage(emptyList(), null)
@@ -404,23 +364,8 @@ class NounsRepository {
             batchArr.put(callObj)
         }
 
-        val batchConn = (URL(rpcUrl).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 8_000
-            readTimeout = 8_000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("User-Agent", "NounishLauncher/1.0")
-        }
-        batchConn.outputStream.use { it.write(batchArr.toString().toByteArray()) }
-
-        if (batchConn.responseCode != HttpURLConnection.HTTP_OK) {
-            batchConn.disconnect()
-            return CandidatesPage(emptyList(), nextPageKey)
-        }
-
-        val batchJson = BufferedReader(InputStreamReader(batchConn.inputStream)).use { it.readText() }
-        batchConn.disconnect()
+        val batchJson = postJsonRpc(rpcUrl, batchArr.toString(), timeoutMs = 8_000)
+            ?: return CandidatesPage(emptyList(), nextPageKey)
 
         val receiptsArr = org.json.JSONArray(batchJson)
         val candidates = mutableListOf<NounsCandidate>()
@@ -515,7 +460,7 @@ class NounsRepository {
     }
 
     suspend fun fetchCurrentAuction(): Result<NounsAuction> = withContext(Dispatchers.IO) {
-        val payload = JSONObject().apply {
+        val payloadStr = JSONObject().apply {
             put("jsonrpc", "2.0")
             put("id", 1)
             put("method", "eth_call")
@@ -524,36 +469,21 @@ class NounsRepository {
                 put("data", AUCTION_METHOD_DATA)
             }
             put("params", org.json.JSONArray(listOf(paramsObj, "latest")))
-        }.toString().toByteArray()
+        }.toString()
 
         for (rpcUrl in RPC_ENDPOINTS) {
-            var conn: HttpURLConnection? = null
             try {
-                conn = (URL(rpcUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 6_000
-                    readTimeout = 6_000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("User-Agent", "NounishLauncher/1.0")
-                }
-                conn.outputStream.use { it.write(payload) }
-
-                if (conn.responseCode == HttpURLConnection.HTTP_OK) {
-                    val respJson = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
-                    val root = JSONObject(respJson)
-                    val resultHex = root.optString("result", "")
-                    if (resultHex.isNotBlank() && !resultHex.startsWith("0xnull") && resultHex != "0x") {
-                        val auction = decodeAuction(resultHex)
-                        if (auction != null) {
-                            return@withContext Result.success(auction)
-                        }
+                val respJson = postJsonRpc(rpcUrl, payloadStr, timeoutMs = 6_000) ?: continue
+                val root = JSONObject(respJson)
+                val resultHex = root.optString("result", "")
+                if (resultHex.isNotBlank() && !resultHex.startsWith("0xnull") && resultHex != "0x") {
+                    val auction = decodeAuction(resultHex)
+                    if (auction != null) {
+                        return@withContext Result.success(auction)
                     }
                 }
             } catch (_: Exception) {
                 // Try next RPC endpoint in list
-            } finally {
-                conn?.disconnect()
             }
         }
 

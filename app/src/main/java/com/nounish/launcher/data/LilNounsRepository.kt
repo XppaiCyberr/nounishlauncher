@@ -4,11 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.math.BigInteger
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
 
 data class LilDigestEvent(
@@ -444,49 +440,9 @@ class LilNounsRepository {
         Result.failure(RuntimeException("Failed to fetch Lil Nouns digest"))
     }
 
-    private fun getJson(urlStr: String, timeoutMs: Int = 8_000): String? {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "NounishLauncher/1.0")
-            }
-            if (conn.responseCode == HttpURLConnection.HTTP_OK) {
-                BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
-            } else {
-                null
-            }
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn?.disconnect()
-        }
-    }
+    private fun getJson(urlStr: String, timeoutMs: Int = 8_000): String? =
+        SimpleHttpClient.getString(urlStr, connectTimeoutMs = timeoutMs, readTimeoutMs = timeoutMs)
 
-    private fun postJson(urlStr: String, payloadJson: String, timeoutMs: Int = 8_000): String? {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("User-Agent", "NounishLauncher/1.0")
-            }
-            conn.outputStream.use { it.write(payloadJson.toByteArray(Charsets.UTF_8)) }
-            if (conn.responseCode == HttpURLConnection.HTTP_OK) {
-                BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
-            } else {
-                null
-            }
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn?.disconnect()
-        }
-    }
+    private fun postJson(urlStr: String, payloadJson: String, timeoutMs: Int = 8_000): String? =
+        SimpleHttpClient.postJson(urlStr, payloadJson, connectTimeoutMs = timeoutMs, readTimeoutMs = timeoutMs)
 }

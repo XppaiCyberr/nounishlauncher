@@ -7,6 +7,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
@@ -16,6 +17,12 @@ import java.util.Base64
 import java.util.Locale
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
+
+internal data class WebSocketFrame(
+    val fin: Boolean,
+    val opcode: Int,
+    val payload: ByteArray
+)
 
 class BinanceWebSocketClient(
     private val scope: CoroutineScope,
@@ -98,51 +105,47 @@ class BinanceWebSocketClient(
                     if (header.isEmpty() || header == "\r") break
                 }
 
-                // WebSocket Frame Read Loop
+                // WebSocket Frame Read Loop with RFC 6455 fragmentation & control frame support
+                val fragmentBuffer = ByteArrayOutputStream()
+                var inFragmentedText = false
+
                 while (isActive && isRunning) {
-                    val b0 = inStream.read()
-                    if (b0 == -1) break
-                    val b1 = inStream.read()
-                    if (b1 == -1) break
+                    val frame = readFrame(inStream) ?: break
 
-                    val opcode = b0 and 0x0F
-                    var payloadLen = (b1 and 0x7F).toLong()
-
-                    if (payloadLen == 126L) {
-                        val byte1 = inStream.read()
-                        val byte2 = inStream.read()
-                        if (byte1 == -1 || byte2 == -1) break
-                        payloadLen = ((byte1 shl 8) or byte2).toLong()
-                    } else if (payloadLen == 127L) {
-                        var len = 0L
-                        for (i in 0 until 8) {
-                            val b = inStream.read()
-                            if (b == -1) break
-                            len = (len shl 8) or (b.toLong() and 0xFFL)
+                    when (frame.opcode) {
+                        OPCODE_PING -> { // Ping frame: echo payload in Pong (RFC 6455 §5.5.3)
+                            sendPong(outStream, frame.payload)
                         }
-                        payloadLen = len
-                    }
-
-                    if (payloadLen > 1024 * 1024) break // sanity check
-
-                    val payloadBytes = ByteArray(payloadLen.toInt())
-                    var totalRead = 0
-                    while (totalRead < payloadBytes.size) {
-                        val read = inStream.read(payloadBytes, totalRead, payloadBytes.size - totalRead)
-                        if (read == -1) break
-                        totalRead += read
-                    }
-
-                    when (opcode) {
-                        0x1 -> { // Text frame
-                            val jsonString = String(payloadBytes, Charsets.UTF_8)
-                            handleMessage(jsonString)
+                        OPCODE_PONG -> {
+                            // Unsolicited pong: ignore
                         }
-                        0x9 -> { // Ping frame: respond with Pong
-                            sendPong(outStream)
-                        }
-                        0x8 -> { // Close frame
+                        OPCODE_CLOSE -> {
                             break
+                        }
+                        OPCODE_TEXT -> {
+                            if (frame.fin) {
+                                inFragmentedText = false
+                                fragmentBuffer.reset()
+                                handleMessage(String(frame.payload, Charsets.UTF_8))
+                            } else {
+                                fragmentBuffer.reset()
+                                fragmentBuffer.write(frame.payload)
+                                inFragmentedText = true
+                            }
+                        }
+                        OPCODE_CONTINUATION -> {
+                            if (inFragmentedText) {
+                                if (fragmentBuffer.size() + frame.payload.size > MAX_PAYLOAD_BYTES) {
+                                    break
+                                }
+                                fragmentBuffer.write(frame.payload)
+                                if (frame.fin) {
+                                    val fullJson = String(fragmentBuffer.toByteArray(), Charsets.UTF_8)
+                                    fragmentBuffer.reset()
+                                    inFragmentedText = false
+                                    handleMessage(fullJson)
+                                }
+                            }
                         }
                     }
                 }
@@ -177,16 +180,11 @@ class BinanceWebSocketClient(
         } catch (_: Exception) {}
     }
 
-    private fun sendPong(outStream: OutputStream) {
+    private fun sendPong(outStream: OutputStream, pingPayload: ByteArray) {
         try {
-            // Masked pong frame (client frames must be masked in RFC 6455)
             val mask = ByteArray(4)
             secureRandom.nextBytes(mask)
-            val pong = byteArrayOf(
-                0x8A.toByte(), // FIN = 1, opcode = 0xA (Pong)
-                0x80.toByte(), // MASK = 1, len = 0
-                mask[0], mask[1], mask[2], mask[3]
-            )
+            val pong = buildPongFrame(pingPayload, mask)
             outStream.write(pong)
             outStream.flush()
         } catch (_: Exception) {}
@@ -215,5 +213,89 @@ class BinanceWebSocketClient(
             socket?.close()
         } catch (_: Exception) {}
         socket = null
+    }
+
+    companion object {
+        internal const val OPCODE_CONTINUATION = 0x0
+        internal const val OPCODE_TEXT = 0x1
+        internal const val OPCODE_CLOSE = 0x8
+        internal const val OPCODE_PING = 0x9
+        internal const val OPCODE_PONG = 0xA
+        internal const val MAX_PAYLOAD_BYTES = 1024 * 1024
+        private const val MAX_CONTROL_PAYLOAD_BYTES = 125
+
+        internal fun readFrame(input: InputStream): WebSocketFrame? {
+            val b0 = input.read()
+            if (b0 == -1) return null
+            val b1 = input.read()
+            if (b1 == -1) return null
+
+            val fin = (b0 and 0x80) != 0
+            val opcode = b0 and 0x0F
+            val masked = (b1 and 0x80) != 0
+            var payloadLen = (b1 and 0x7F).toLong()
+
+            if (payloadLen == 126L) {
+                val byte1 = input.read()
+                val byte2 = input.read()
+                if (byte1 == -1 || byte2 == -1) return null
+                payloadLen = ((byte1 shl 8) or byte2).toLong()
+            } else if (payloadLen == 127L) {
+                var len = 0L
+                for (i in 0 until 8) {
+                    val b = input.read()
+                    if (b == -1) return null
+                    len = (len shl 8) or (b.toLong() and 0xFFL)
+                }
+                if (len < 0L) return null // MSB must be 0 per RFC 6455
+                payloadLen = len
+            }
+
+            if (payloadLen < 0L || payloadLen > MAX_PAYLOAD_BYTES) return null
+
+            val maskKey = if (masked) {
+                val key = ByteArray(4)
+                if (!readExact(input, key)) return null
+                key
+            } else {
+                null
+            }
+
+            val payload = ByteArray(payloadLen.toInt())
+            if (payload.isNotEmpty() && !readExact(input, payload)) {
+                return null
+            }
+
+            if (maskKey != null) {
+                for (i in payload.indices) {
+                    payload[i] = (payload[i].toInt() xor maskKey[i % 4].toInt()).toByte()
+                }
+            }
+
+            return WebSocketFrame(fin = fin, opcode = opcode, payload = payload)
+        }
+
+        internal fun buildPongFrame(pingPayload: ByteArray, maskKey: ByteArray): ByteArray {
+            require(maskKey.size == 4) { "WebSocket mask key must be 4 bytes" }
+            val len = pingPayload.size.coerceAtMost(MAX_CONTROL_PAYLOAD_BYTES)
+            val frame = ByteArray(2 + 4 + len)
+            frame[0] = 0x8A.toByte() // FIN = 1, opcode = 0xA (Pong)
+            frame[1] = (0x80 or len).toByte() // MASK = 1, 7-bit length
+            System.arraycopy(maskKey, 0, frame, 2, 4)
+            for (i in 0 until len) {
+                frame[6 + i] = (pingPayload[i].toInt() xor maskKey[i % 4].toInt()).toByte()
+            }
+            return frame
+        }
+
+        private fun readExact(input: InputStream, target: ByteArray): Boolean {
+            var offset = 0
+            while (offset < target.size) {
+                val read = input.read(target, offset, target.size - offset)
+                if (read == -1) return false
+                offset += read
+            }
+            return true
+        }
     }
 }

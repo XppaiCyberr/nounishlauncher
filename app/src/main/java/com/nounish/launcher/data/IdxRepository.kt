@@ -3,10 +3,6 @@ package com.nounish.launcher.data
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.net.HttpURLConnection
-import java.net.URL
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -216,26 +212,8 @@ class IdxRepository {
         )
     }
 
-    private fun httpGet(urlString: String): String? {
-        var connection: HttpURLConnection? = null
-        return try {
-            val url = URL(urlString)
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 4000
-                readTimeout = 4000
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "NounishLauncher/1.0")
-            }
-            if (connection.responseCode == HttpURLConnection.HTTP_OK) {
-                BufferedReader(InputStreamReader(connection.inputStream)).use { it.readText() }
-            } else null
-        } catch (_: Exception) {
-            null
-        } finally {
-            connection?.disconnect()
-        }
-    }
+    private fun httpGet(urlString: String): String? =
+        SimpleHttpClient.getString(urlString, connectTimeoutMs = 4_000, readTimeoutMs = 4_000)
 
     companion object {
         fun formatPrice(symbol: String, price: Double): String {

@@ -1,15 +1,7 @@
 package com.nounish.launcher.ui
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -40,7 +31,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.SpanStyle
@@ -59,12 +48,16 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nounish.launcher.data.LilDigestEventUi
+import com.nounish.launcher.ui.governance.GovernanceEmptyState
+import com.nounish.launcher.ui.governance.GovernanceFilterChipRow
+import com.nounish.launcher.ui.governance.GovernanceListEndFooter
+import com.nounish.launcher.ui.governance.NogglesLoadingIndicator
+import com.nounish.launcher.ui.governance.NogglesRefreshButton
+import com.nounish.launcher.ui.governance.openExternalUrl
 import com.nounish.launcher.ui.theme.CryptoGreen
 import com.nounish.launcher.ui.theme.CryptoRed
 import com.nounish.launcher.ui.theme.LauncherTheme
 import com.nounish.launcher.util.LauncherHaptic
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import java.util.Locale
 
 @Composable
@@ -100,39 +93,6 @@ fun LilDigestScreen(
         if (shouldLoadMore) {
             onLoadOlder()
         }
-    }
-
-    val refreshInfiniteTransition = rememberInfiniteTransition(label = "DigestRefreshBreathing")
-    val refreshBreathAlpha by refreshInfiniteTransition.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 650, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "digestRefreshBreathAlpha"
-    )
-
-    var refreshTypingIndex by remember { mutableIntStateOf(3) }
-    LaunchedEffect(isRefreshing) {
-        if (isRefreshing) {
-            while (isActive) {
-                for (i in 0..3) {
-                    refreshTypingIndex = i
-                    delay(120L)
-                }
-                delay(300L)
-            }
-        } else {
-            refreshTypingIndex = 3
-        }
-    }
-
-    val refreshGlasses = when (refreshTypingIndex) {
-        0 -> "⌐"
-        1 -> "⌐◨"
-        2 -> "⌐◨-"
-        else -> "⌐◨-◨"
     }
 
     BackHandler(onBack = onBack)
@@ -205,55 +165,12 @@ fun LilDigestScreen(
                         )
                 )
 
-                // Refresh Status or Action with Noggles
-                if (isRefreshing) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(vertical = 2.dp, horizontal = 2.dp)
-                    ) {
-                        Text(
-                            text = "Syncing...",
-                            style = typography.priceLabel,
-                            color = colors.accent,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = refreshGlasses,
-                            style = typography.priceLabel,
-                            color = colors.accent,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.graphicsLayer {
-                                alpha = refreshBreathAlpha
-                            }
-                        )
-                    }
-                } else {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable {
-                                LauncherHaptic.performTick(haptic, hapticFeedbackLevel)
-                                onRefresh()
-                            }
-                            .padding(vertical = 2.dp, horizontal = 2.dp)
-                    ) {
-                        Text(
-                            text = "Refresh",
-                            style = typography.priceLabel,
-                            color = colors.textSecondary.copy(alpha = 0.85f),
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "⌐◨-◨",
-                            style = typography.priceLabel,
-                            color = colors.accent,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
+                NogglesRefreshButton(
+                    isRefreshing = isRefreshing,
+                    hapticFeedbackLevel = hapticFeedbackLevel,
+                    onRefresh = onRefresh,
+                    compact = true
+                )
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -283,7 +200,7 @@ fun LilDigestScreen(
                     modifier = Modifier
                         .clickable {
                             LauncherHaptic.performTick(haptic, hapticFeedbackLevel)
-                            openDigestUrl(context, "https://lilnouns.wtf/digest")
+                            openExternalUrl(context, "https://lilnouns.wtf/digest")
                         }
                         .padding(vertical = 2.dp)
                 )
@@ -292,68 +209,23 @@ fun LilDigestScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             // Compact Filter Chips
-            val filters = listOf("All", "Votes", "Proposals", "Delegations")
-            val chipStyle = typography.clock.copy(
-                fontSize = typography.clock.fontSize * 0.82f,
-                lineHeight = typography.clock.lineHeight * 0.82f
+            GovernanceFilterChipRow(
+                filters = listOf("All", "Votes", "Proposals", "Delegations"),
+                selected = selectedFilter,
+                hapticFeedbackLevel = hapticFeedbackLevel,
+                onSelect = { selectedFilter = it },
+                compact = true
             )
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(filters) { f ->
-                    val isSelected = (selectedFilter == f)
-                    Box(
-                        modifier = Modifier
-                            .background(
-                                color = if (isSelected) colors.textPrimary.copy(alpha = 0.12f) else Color.Transparent,
-                                shape = RoundedCornerShape(6.dp)
-                            )
-                            .border(
-                                width = 0.5.dp,
-                                color = if (isSelected) colors.textPrimary.copy(alpha = 0.4f) else colors.border.copy(alpha = 0.2f),
-                                shape = RoundedCornerShape(6.dp)
-                            )
-                            .clickable {
-                                LauncherHaptic.performTick(haptic, hapticFeedbackLevel)
-                                selectedFilter = f
-                            }
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = f,
-                            style = chipStyle,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (isSelected) colors.textPrimary else colors.textSecondary
-                        )
-                    }
-                }
-            }
 
             Spacer(modifier = Modifier.height(8.dp))
 
             // Events Timeline List
             if (filteredEvents.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = if (events.isEmpty()) "No Lil Nouns digest events loaded" else "No events match \"$selectedFilter\"",
-                            style = typography.drawerItem,
-                            color = colors.textSecondary
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Swipe down to refresh from Lil Nouns Digest",
-                            style = typography.priceLabel,
-                            color = colors.textSecondary.copy(alpha = 0.5f)
-                        )
-                    }
-                }
+                GovernanceEmptyState(
+                    title = if (events.isEmpty()) "No Lil Nouns digest events loaded" else "No events match \"$selectedFilter\"",
+                    subtitle = "Swipe down to refresh from Lil Nouns Digest",
+                    modifier = Modifier.weight(1f)
+                )
             } else {
                 LazyColumn(
                     state = listState,
@@ -372,7 +244,7 @@ fun LilDigestScreen(
 
                     if (isLoadingOlder) {
                         item(key = "loading_older_digest") {
-                            DigestNogglesLoadingIndicator(
+                            NogglesLoadingIndicator(
                                 label = "Loading older digest events",
                                 accentColor = colors.accent,
                                 textColor = colors.textSecondary
@@ -380,18 +252,7 @@ fun LilDigestScreen(
                         }
                     } else if (!hasMore && events.isNotEmpty()) {
                         item(key = "end_digest_indicator") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 18.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "All Lil Nouns digest events loaded · ⌐◨-◨",
-                                    style = typography.priceLabel,
-                                    color = colors.textSecondary.copy(alpha = 0.5f)
-                                )
-                            }
+                            GovernanceListEndFooter("All Lil Nouns digest events loaded · ⌐◨-◨")
                         }
                     }
 
@@ -472,7 +333,7 @@ private fun LilDigestEventCard(
             )
             .clickable {
                 LauncherHaptic.performTick(haptic, hapticFeedbackLevel)
-                openDigestUrl(context, targetUrl)
+                openExternalUrl(context, targetUrl)
             }
             .padding(horizontal = 10.dp, vertical = 7.dp)
     ) {
@@ -664,88 +525,4 @@ private fun LilDigestEventCard(
             }
         }
     }
-}
-
-@Composable
-private fun DigestNogglesLoadingIndicator(
-    label: String,
-    accentColor: Color,
-    textColor: Color,
-    modifier: Modifier = Modifier
-) {
-    val infiniteTransition = rememberInfiniteTransition(label = "digestNogglesLoading")
-    val breathScale by infiniteTransition.animateFloat(
-        initialValue = 0.93f,
-        targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 650, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "digestNogglesBreathScale"
-    )
-    val breathAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 650, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "digestNogglesBreathAlpha"
-    )
-
-    var typingStep by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (isActive) {
-            for (step in 0..3) {
-                typingStep = step
-                delay(300L)
-            }
-        }
-    }
-
-    val dots = when (typingStep) {
-        1 -> "."
-        2 -> ".."
-        3 -> "..."
-        else -> ""
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 20.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "⌐◨-◨",
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Bold,
-                color = accentColor,
-                modifier = Modifier.graphicsLayer {
-                    scaleX = breathScale
-                    scaleY = breathScale
-                    alpha = breathAlpha
-                }
-            )
-            Text(
-                text = "$label$dots",
-                fontSize = 13.sp,
-                color = textColor.copy(alpha = 0.75f),
-                fontWeight = FontWeight.Normal
-            )
-        }
-    }
-}
-
-private fun openDigestUrl(context: Context, url: String) {
-    try {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
-    } catch (_: Exception) {}
 }

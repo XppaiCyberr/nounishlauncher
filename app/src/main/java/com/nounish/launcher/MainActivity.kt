@@ -38,15 +38,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.lifecycle.lifecycleScope
+import com.nounish.launcher.coordinator.SwipeLeftTarget
+import com.nounish.launcher.coordinator.resolveSwipeLeftTarget
 import com.nounish.launcher.model.DEFAULT_PASSIVE_NOTES
 import com.nounish.launcher.util.LauncherHaptic
 import com.nounish.launcher.ui.DailyWallpaperBackground
 import com.nounish.launcher.ui.DrawerScreen
 import com.nounish.launcher.ui.GovernanceScreen
 import com.nounish.launcher.ui.HomeScreen
+import com.nounish.launcher.ui.home.HomeAction
+import com.nounish.launcher.ui.home.HomeUiState
 import com.nounish.launcher.ui.LilDigestScreen
 import com.nounish.launcher.ui.LilGovernanceScreen
 import com.nounish.launcher.ui.SettingsScreen
+import com.nounish.launcher.ui.settings.SettingsAction
 import com.nounish.launcher.ui.theme.LauncherTheme
 import com.nounish.launcher.ui.theme.NounishLauncherTheme
 import kotlinx.coroutines.Dispatchers
@@ -237,23 +242,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Manage price refresh lifecycle: runs while drawer or home crypto/idx/nouns is active
+            // Manage feed refresh lifecycle uniformly across Home, Governance, Digest, and Drawer
             LaunchedEffect(currentScreen, settings.cryptoPriceEnabled, settings.showHomeCrypto, settings.showHomeIdx, settings.showHomeNouns, settings.showNounsAuction, settings.enableGovernanceScreen, settings.enableLilGovernanceScreen, settings.enableLilDigestScreen, settings.useWebSocketOnHome, settings.swipeDownAction, settings.swipeDownToRefresh) {
-                when {
-                    !settings.cryptoPriceEnabled && !settings.showHomeNouns && !settings.showNounsAuction && !settings.showHomeIdx && !settings.enableGovernanceScreen && !settings.enableLilGovernanceScreen && !settings.enableLilDigestScreen -> {
-                        viewModel.stopAllPriceUpdates()
-                    }
-                    (currentScreen == Screen.Home || currentScreen == Screen.Governance || currentScreen == Screen.LilGovernance || currentScreen == Screen.LilDigest) &&
-                        (settings.showHomeCrypto || settings.showHomeIdx || settings.showHomeNouns || settings.showNounsAuction || settings.enableGovernanceScreen || settings.enableLilGovernanceScreen || settings.enableLilDigestScreen) -> {
-                        viewModel.startPriceRefresh(isHomeActive = true)
-                    }
-                    currentScreen == Screen.Drawer -> {
-                        viewModel.startPriceRefresh(isHomeActive = false)
-                    }
-                    else -> {
-                        viewModel.stopAllPriceUpdates()
-                    }
-                }
+                viewModel.syncRefreshForScreen(currentScreen)
             }
 
             val activeDailyWallpaperFile = if (settings.enableDailyWallpaper) dailyWallpaperState.file else null
@@ -349,97 +340,63 @@ class MainActivity : ComponentActivity() {
                         when (screen) {
                             Screen.Home -> {
                                 HomeScreen(
-                                    pinnedApps = pinnedApps,
-                                    showClock = settings.showClock,
-                                    showDate = settings.showDate,
-                                    clockTimeFormat = settings.clockTimeFormat,
-                                    showClockSeconds = settings.showClockSeconds,
-                                    dateFormatPattern = settings.dateFormatPattern,
-                                    showCrypto = settings.cryptoPriceEnabled && settings.showHomeCrypto,
-                                    cryptoCoins = homeCryptoList,
-                                    showIdx = settings.cryptoPriceEnabled && settings.showHomeIdx,
-                                    idxStocks = homeIdxList,
-                                    idxCategories = homeIdxCategories,
-                                    idxDisplayMode = settings.idxDisplayMode,
-                                    idxAutoRotateIntervalSeconds = settings.idxAutoRotateIntervalSeconds,
-                                    showNouns = settings.showHomeNouns,
-                                    showNounsAuction = settings.showNounsAuction,
-                                    nounsAuction = homeNounsAuction,
-                                    showNounsAuctionImage = settings.showNounsAuctionImage,
-                                    nounsProposals = homeNounsList,
-                                    nounsCandidates = homeNounsCandidatesList,
-                                    nounsAuctionPosition = settings.nounsAuctionPosition,
-                                    nounsDisplayMode = settings.nounsDisplayMode,
-                                    nounsMaxDisplayCount = settings.nounsMaxDisplayCount,
-                                    carouselAutoRotate = settings.marketCarouselAutoRotate,
-                                    carouselIntervalSeconds = settings.marketCarouselIntervalSeconds,
-                                    carouselTransition = settings.marketCarouselTransition,
-                                    separateMarketViews = settings.separateMarketViews,
-                                    separatedMarketLayout = settings.separatedMarketLayout,
-                                    showAppIcons = settings.showAppIcons,
-                                    monochromeIcons = settings.monochromeIcons,
-                                    fontSize = settings.fontSize,
-                                    showCornerText = settings.showCornerText,
-                                    cornerText = settings.cornerText,
-                                    marketCurrencyFormat = settings.marketCurrencyFormat,
-                                    cryptoCurrency = settings.cryptoQuoteCurrency,
-                                    showNote = settings.showHomeScreenNote,
-                                    homeScreenNotePosition = settings.homeScreenNotePosition,
-                                    noteIndex = settings.homeScreenNoteIndex,
-                                    onNextNote = { viewModel.nextHomeScreenNote(DEFAULT_PASSIVE_NOTES.size) },
-                                    onAppClick = { app ->
-                                        viewModel.recordRecentApp(app)
-                                        viewModel.appRepository.launchApp(app)
-                                    },
-                                    onAppInfoClick = { app ->
-                                        viewModel.appRepository.openAppInfo(app)
-                                    },
-                                    onUnpinApp = { app ->
-                                        viewModel.unpinApp(app)
-                                    },
-                                    onRenameApp = { app, newLabel ->
-                                        viewModel.setAppCustomLabel(app, newLabel)
+                                    state = HomeUiState(
+                                        settings = settings,
+                                        pinnedApps = pinnedApps,
+                                        cryptoCoins = homeCryptoList,
+                                        idxStocks = homeIdxList,
+                                        idxCategories = homeIdxCategories,
+                                        nounsAuction = homeNounsAuction,
+                                        nounsProposals = homeNounsList,
+                                        nounsCandidates = homeNounsCandidatesList,
+                                        hideWidgets = isHomeWidgetsHidden,
+                                        isRefreshing = isRefreshingData
+                                    ),
+                                    onAction = { action ->
+                                        when (action) {
+                                            is HomeAction.AppClick -> {
+                                                viewModel.recordRecentApp(action.app)
+                                                viewModel.appRepository.launchApp(action.app)
+                                            }
+                                            is HomeAction.AppInfoClick -> viewModel.appRepository.openAppInfo(action.app)
+                                            is HomeAction.UnpinApp -> viewModel.unpinApp(action.app)
+                                            is HomeAction.RenameApp -> viewModel.setAppCustomLabel(action.app, action.newLabel)
+                                            is HomeAction.ShortcutClick -> viewModel.appRepository.launchShortcut(action.shortcut)
+                                            HomeAction.NextNote -> viewModel.nextHomeScreenNote(DEFAULT_PASSIVE_NOTES.size)
+                                            HomeAction.OpenDrawer -> {
+                                                viewModel.onSearchQueryChanged("")
+                                                currentScreen = Screen.Drawer
+                                            }
+                                            HomeAction.OpenSettings -> currentScreen = Screen.Settings
+                                            HomeAction.SwipeLeft -> {
+                                                when (val target = resolveSwipeLeftTarget(settings)) {
+                                                    SwipeLeftTarget.Governance -> currentScreen = Screen.Governance
+                                                    SwipeLeftTarget.LilGovernance -> currentScreen = Screen.LilGovernance
+                                                    is SwipeLeftTarget.LaunchApp -> viewModel.appRepository.launchPackage(target.packageOrKey)
+                                                    SwipeLeftTarget.None -> Unit
+                                                }
+                                            }
+                                            HomeAction.SwipeRight -> {
+                                                if (settings.enableLilDigestScreen) {
+                                                    currentScreen = Screen.LilDigest
+                                                } else {
+                                                    settings.swipeRightPackage?.let { pkg ->
+                                                        viewModel.appRepository.launchPackage(pkg)
+                                                    }
+                                                }
+                                            }
+                                            HomeAction.DoubleTap -> {
+                                                if (settings.doubleTapHideWidgets) {
+                                                    LauncherHaptic.performTick(haptic, settings.hapticFeedbackLevel)
+                                                    isHomeWidgetsHidden = !isHomeWidgetsHidden
+                                                }
+                                            }
+                                            HomeAction.ManualRefresh -> viewModel.refreshMarketAndNounsData()
+                                        }
                                     },
                                     onLoadShortcuts = { app ->
                                         viewModel.appRepository.loadShortcuts(app)
-                                    },
-                                    onShortcutClick = { shortcut ->
-                                        viewModel.appRepository.launchShortcut(shortcut)
-                                    },
-                                    onOpenDrawer = {
-                                        viewModel.onSearchQueryChanged("")
-                                        currentScreen = Screen.Drawer
-                                    },
-                                    onOpenSettings = {
-                                        currentScreen = Screen.Settings
-                                    },
-                                    onSwipeLeft = {
-                                        if (settings.enableGovernanceScreen) {
-                                            currentScreen = Screen.Governance
-                                        } else if (settings.enableLilGovernanceScreen) {
-                                            currentScreen = Screen.LilGovernance
-                                        }
-                                    },
-                                    onSwipeRight = {
-                                        if (settings.enableLilDigestScreen) {
-                                            currentScreen = Screen.LilDigest
-                                        } else {
-                                            settings.swipeRightPackage?.let { pkg ->
-                                                viewModel.appRepository.launchPackage(pkg)
-                                            }
-                                        }
-                                    },
-                                    onDoubleTap = {
-                                        if (settings.doubleTapHideWidgets) {
-                                            LauncherHaptic.performTick(haptic, settings.hapticFeedbackLevel)
-                                            isHomeWidgetsHidden = !isHomeWidgetsHidden
-                                        }
-                                    },
-                                    hideWidgets = isHomeWidgetsHidden,
-                                    isRefreshing = isRefreshingData,
-                                    swipeDownAction = settings.swipeDownAction,
-                                    hapticFeedbackLevel = settings.hapticFeedbackLevel,
-                                    onManualRefresh = { viewModel.refreshMarketAndNounsData() }
+                                    }
                                 )
                             }
 
@@ -579,84 +536,21 @@ class MainActivity : ComponentActivity() {
                                 SettingsScreen(
                                     settings = settings,
                                     allApps = allApps,
-                                    onToggleShowClock = { viewModel.setShowClock(it) },
-                                    onUpdateClockTimeFormat = { viewModel.setClockTimeFormat(it) },
-                                    onToggleClockSeconds = { viewModel.setShowClockSeconds(it) },
-                                    onToggleShowDate = { viewModel.setShowDate(it) },
-                                    onUpdateDateFormatPattern = { viewModel.setDateFormatPattern(it) },
-                                    onToggleShowCornerText = { viewModel.setShowCornerText(it) },
-                                    onUpdateCornerText = { viewModel.setCornerText(it) },
-                                    onToggleShowHomeScreenNote = { viewModel.setShowHomeScreenNote(it) },
-                                    onUpdateHomeScreenNotePosition = { viewModel.setHomeScreenNotePosition(it) },
-                                    onToggleAutoLaunch = { viewModel.setAutoLaunchSingleMatch(it) },
-                                    onSelectSwipeLeftApp = { viewModel.setSwipeLeft(it) },
-                                    onSelectSwipeRightApp = { viewModel.setSwipeRight(it) },
-                                    onUpdateSwipeDownAction = { viewModel.setSwipeDownAction(it) },
-                                    onToggleFullScreenGestureMode = { viewModel.setFullScreenGestureMode(it) },
-                                    onToggleDoubleTapHideWidgets = { viewModel.setDoubleTapHideWidgets(it) },
-                                    onToggleCryptoEnabled = { viewModel.setCryptoPriceEnabled(it) },
-                                    onToggleShowHomeCrypto = { viewModel.setShowHomeCrypto(it) },
-                                    onToggleShowHomeIdx = { viewModel.setShowHomeIdx(it) },
-                                    onUpdateIdxDisplayMode = { viewModel.setIdxDisplayMode(it) },
-                                    onUpdateIdxSymbols = { viewModel.setIdxSymbols(it) },
-                                    onUpdateIdxAutoRotateInterval = { viewModel.setIdxAutoRotateInterval(it) },
-                                    onToggleShowHomeNouns = { viewModel.setShowHomeNouns(it) },
-                                    onToggleShowNounsAuction = { viewModel.setShowNounsAuction(it) },
-                                    onToggleEnableGovernanceScreen = { viewModel.setEnableGovernanceScreen(it) },
-                                    onToggleEnableLilGovernanceScreen = { viewModel.setEnableLilGovernanceScreen(it) },
-                                    onToggleEnableLilDigestScreen = { viewModel.setEnableLilDigestScreen(it) },
-                                    onToggleShowNounsAuctionImage = { viewModel.setShowNounsAuctionImage(it) },
-                                    onUpdateNounsAuctionPosition = { viewModel.setNounsAuctionPosition(it) },
-                                    onUpdateNounsDisplayMode = { viewModel.setNounsDisplayMode(it) },
-                                    onUpdateNounsMaxDisplayCount = { viewModel.setNounsMaxDisplayCount(it) },
-                                    onUpdateNounsStatusFilter = { viewModel.setNounsStatusFilter(it) },
-                                    onToggleMarketCarouselAutoRotate = { viewModel.setMarketCarouselAutoRotate(it) },
-                                    onUpdateMarketCarouselInterval = { viewModel.setMarketCarouselInterval(it) },
-                                    onUpdateMarketCarouselTransition = { viewModel.setMarketCarouselTransition(it) },
-                                    onToggleSeparateMarketViews = { viewModel.setSeparateMarketViews(it) },
-                                    onUpdateSeparatedMarketLayout = { viewModel.setSeparatedMarketLayout(it) },
-                                    onUpdateMarketCurrencyFormat = { viewModel.setMarketCurrencyFormat(it) },
-                                    onToggleShowDrawerUsdRate = { viewModel.setShowDrawerUsdRate(it) },
-                                    onToggleWebSocketOnHome = { viewModel.setUseWebSocketOnHome(it) },
-                                    onUpdateCryptoSymbols = { viewModel.setCryptoSymbols(it) },
-                                    onUpdateCryptoQuote = { viewModel.setCryptoQuoteCurrency(it) },
-                                    onToggleLightTheme = { viewModel.setLightTheme(it) },
-                                    onToggleShowWallpaper = { viewModel.setShowWallpaper(it) },
-                                    onToggleEnableDailyWallpaper = { viewModel.setEnableDailyWallpaper(it) },
-                                    onCycleDailyWallpaper = { viewModel.cycleDailyWallpaper() },
-                                    onRandomizeDailyWallpaper = { viewModel.randomizeDailyWallpaper() },
-                                    onUpdateDailyWallpaperScaleMode = { viewModel.setDailyWallpaperScaleMode(it) },
                                     dailyWallpaperStatus = if (dailyWallpaperState.totalCount > 0) {
                                         "Active: #${dailyWallpaperState.activeIndex + 1}/${dailyWallpaperState.totalCount} (${dailyWallpaperState.activeEntry?.id ?: ""}) · Tap to switch"
                                     } else {
                                         "Tap to fetch & switch wallpaper"
                                     },
-                                    onUpdateWallpaperDimLevel = { viewModel.setWallpaperDimLevel(it) },
-                                    onUpdateAccentColor = { viewModel.setAccentColor(it) },
-                                    onUpdateHapticFeedbackLevel = { viewModel.setHapticFeedbackLevel(it) },
-                                    onChangeWallpaperSystem = { openSystemWallpaperPicker() },
-                                    onChangeWallpaperGallery = { openGalleryWallpaperPicker() },
-                                    onToggleShowRecentApps = { viewModel.setShowRecentApps(it) },
-                                    onClearRecentApps = { viewModel.clearRecentApps() },
-                                    onToggleMonospace = { viewModel.setUseMonospace(it) },
-                                    onUpdateFontSize = { viewModel.setFontSize(it) },
-                                    onToggleShowAppIcons = { viewModel.setShowAppIcons(it) },
-                                    onToggleMonochromeIcons = { viewModel.setMonochromeIcons(it) },
-                                    onToggleIndexOnRight = { viewModel.setAlphabetIndexOnRight(it) },
-                                    onToggleIndexAnimation = { viewModel.setIndexAnimationEnabled(it) },
-                                    onToggleSearchBarAtBottom = { viewModel.setSearchBarAtBottom(it) },
-                                    onReorderPinnedApps = { viewModel.reorderPinnedApps(it) },
-                                    onUnpinApp = { id ->
-                                        viewModel.unpinAppById(id)
-                                    },
-                                    onUnhideApp = { viewModel.unhideAppById(it) },
-                                    onExportSettings = {
-                                        exportSettingsLauncher.launch("nounish_launcher_backup.json")
-                                    },
-                                    onImportSettings = {
-                                        importSettingsLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
-                                    },
-                                    onCloseSettings = { currentScreen = Screen.Home }
+                                    onAction = { action ->
+                                        when (action) {
+                                            SettingsAction.ChangeWallpaperSystem -> openSystemWallpaperPicker()
+                                            SettingsAction.ChangeWallpaperGallery -> openGalleryWallpaperPicker()
+                                            SettingsAction.ExportSettings -> exportSettingsLauncher.launch("nounish_launcher_backup.json")
+                                            SettingsAction.ImportSettings -> importSettingsLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
+                                            SettingsAction.CloseSettings -> currentScreen = Screen.Home
+                                            else -> viewModel.handleSettingsAction(action)
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -681,26 +575,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // App list is kept in memory and refreshed strictly via PackageChangeReceiver / LauncherApps.Callback.
+        // App list is kept in memory and refreshed strictly via LauncherApps.Callback.
         val settings = viewModel.settings.value
         if (settings.enableDailyWallpaper) {
             viewModel.syncDailyWallpaper()
         }
-        val hasActiveHomeFeed = settings.showHomeCrypto || settings.showHomeIdx || settings.showHomeNouns || settings.showNounsAuction
-        if (settings.cryptoPriceEnabled || settings.showHomeNouns || settings.showNounsAuction) {
-            val isHome = currentScreenState.value == Screen.Home
-            if (isHome && hasActiveHomeFeed) {
-                viewModel.startPriceRefresh(isHomeActive = true)
-            } else if (!isHome && settings.cryptoPriceEnabled) {
-                viewModel.startPriceRefresh(isHomeActive = false)
-            }
-        }
+        viewModel.syncRefreshForScreen(currentScreenState.value)
     }
 
     override fun onPause() {
         super.onPause()
-        // Immediately terminate WebSocket and polling when launcher is paused or asleep
-        viewModel.stopAllPriceUpdates()
+        // Immediately terminate WebSocket/polling and flush feed cache when paused or asleep
+        viewModel.onAppPaused()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

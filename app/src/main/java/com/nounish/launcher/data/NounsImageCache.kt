@@ -33,8 +33,6 @@ import com.nounish.launcher.ui.theme.LauncherTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 
 object NounsImageCache {
     private val memoryCache = LruCache<Int, ImageBitmap>(30)
@@ -70,37 +68,24 @@ object NounsImageCache {
         }
 
         // 2. Fetch from endpoint https://noun.pics/{nounId}.png
-        var conn: HttpURLConnection? = null
         try {
-            val url = URL(getNounPicUrl(nounId))
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 6_000
-                readTimeout = 6_000
-                setRequestProperty("User-Agent", "NounishLauncher/1.0")
-            }
+            val bytes = SimpleHttpClient.getBytes(getNounPicUrl(nounId), connectTimeoutMs = 6_000, readTimeoutMs = 6_000)
+            if (bytes != null && bytes.isNotEmpty()) {
+                // Persist to disk cache
+                try {
+                    if (!cacheDir.exists()) cacheDir.mkdirs()
+                    cacheFile.writeBytes(bytes)
+                } catch (_: Exception) {}
 
-            if (conn.responseCode == HttpURLConnection.HTTP_OK) {
-                val bytes = conn.inputStream.use { it.readBytes() }
-                if (bytes.isNotEmpty()) {
-                    // Persist to disk cache
-                    try {
-                        if (!cacheDir.exists()) cacheDir.mkdirs()
-                        cacheFile.writeBytes(bytes)
-                    } catch (_: Exception) {}
-
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    if (bmp != null) {
-                        val imageBitmap = bmp.asImageBitmap()
-                        memoryCache.put(nounId, imageBitmap)
-                        return@withContext imageBitmap
-                    }
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (bmp != null) {
+                    val imageBitmap = bmp.asImageBitmap()
+                    memoryCache.put(nounId, imageBitmap)
+                    return@withContext imageBitmap
                 }
             }
         } catch (_: Exception) {
             // Graceful fallback when offline or timeout
-        } finally {
-            conn?.disconnect()
         }
 
         null

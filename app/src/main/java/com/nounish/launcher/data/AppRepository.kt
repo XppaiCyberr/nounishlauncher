@@ -41,31 +41,41 @@ class AppRepository(
     private val packageManager: PackageManager = context.packageManager
     private val cacheFile = File(context.filesDir, "apps_cache.json")
 
+    private var isCallbackRegistered = false
+
     private val launcherAppsCallback = object : LauncherApps.Callback() {
         override fun onPackageAdded(packageName: String, user: UserHandle) {
+            IconCache.clear()
             reloadApps()
         }
 
         override fun onPackageRemoved(packageName: String, user: UserHandle) {
+            IconCache.clear()
             reloadApps()
         }
 
         override fun onPackageChanged(packageName: String, user: UserHandle) {
+            IconCache.clear()
             reloadApps()
         }
 
         override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) {
+            IconCache.clear()
             reloadApps()
         }
 
         override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) {
+            IconCache.clear()
             reloadApps()
         }
     }
 
     init {
         try {
-            launcherApps?.registerCallback(launcherAppsCallback)
+            launcherApps?.let {
+                it.registerCallback(launcherAppsCallback)
+                isCallbackRegistered = true
+            }
         } catch (_: Exception) {}
 
         // Cold start optimization:
@@ -82,9 +92,18 @@ class AppRepository(
         }
     }
 
+    fun close() {
+        if (isCallbackRegistered) {
+            try {
+                launcherApps?.unregisterCallback(launcherAppsCallback)
+            } catch (_: Exception) {}
+            isCallbackRegistered = false
+        }
+    }
+
     /**
      * Refreshes installed applications.
-     * Called on package change callback or broadcast.
+     * Called on LauncherApps.Callback events.
      */
     fun reloadApps() {
         scope.launch(Dispatchers.IO) {

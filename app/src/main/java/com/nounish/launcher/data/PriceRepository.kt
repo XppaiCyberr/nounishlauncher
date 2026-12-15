@@ -7,10 +7,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.text.NumberFormat
 import java.util.Locale
@@ -92,26 +88,19 @@ class PriceRepository {
 
         for (host in hosts) {
             val urlString = "https://$host/api/v3/ticker/24hr?symbols=$encodedSymbols"
-            var connection: HttpURLConnection? = null
             try {
-                val url = URL(urlString)
-                connection = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 5000
-                    readTimeout = 5000
-                    setRequestProperty("Accept", "application/json")
-                    setRequestProperty("User-Agent", "NounishLauncher/1.0")
+                val httpResp = SimpleHttpClient.get(urlString, connectTimeoutMs = 5_000, readTimeoutMs = 5_000)
+                if (httpResp == null) {
+                    lastException = RuntimeException("Network error")
+                    continue
                 }
-
-                val responseCode = connection.responseCode
+                val responseCode = httpResp.code
                 if (responseCode == 429 || responseCode == 418) {
-                    val retryAfter = connection.getHeaderField("Retry-After")?.toLongOrNull() ?: 60L
-                    throw RateLimitException(retryAfter)
+                    throw RateLimitException(httpResp.retryAfterSeconds ?: 60L)
                 }
 
-                if (responseCode == HttpURLConnection.HTTP_OK) {
-                    val reader = BufferedReader(InputStreamReader(connection.inputStream))
-                    val response = reader.use { it.readText() }
+                val response = httpResp.body
+                if (responseCode in 200..299 && !response.isNullOrBlank()) {
                     val jsonArray = JSONArray(response)
                     val priceMap = mutableMapOf<String, CoinTicker>()
                     val now = System.currentTimeMillis()
@@ -175,8 +164,6 @@ class PriceRepository {
                 return@withContext Result.failure(rle)
             } catch (e: Exception) {
                 lastException = e
-            } finally {
-                connection?.disconnect()
             }
         }
 
@@ -189,19 +176,10 @@ class PriceRepository {
         for (sym in symbolsToTry) {
             for (host in hosts) {
                 val urlString = "https://$host/api/v3/ticker/24hr?symbol=$sym"
-                var connection: HttpURLConnection? = null
                 try {
-                    val url = URL(urlString)
-                    connection = (url.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        connectTimeout = 4000
-                        readTimeout = 4000
-                        setRequestProperty("Accept", "application/json")
-                        setRequestProperty("User-Agent", "NounishLauncher/1.0")
-                    }
-                    if (connection.responseCode == HttpURLConnection.HTTP_OK) {
-                        val reader = BufferedReader(InputStreamReader(connection.inputStream))
-                        val json = JSONObject(reader.use { it.readText() })
+                    val body = SimpleHttpClient.getString(urlString, connectTimeoutMs = 4_000, readTimeoutMs = 4_000)
+                    if (!body.isNullOrBlank()) {
+                        val json = JSONObject(body)
                         val priceRaw = json.optString("lastPrice", json.optString("price", "0")).toDoubleOrNull() ?: 0.0
                         val changePercentRaw = json.optString("priceChangePercent", "0").toDoubleOrNull() ?: 0.0
 
@@ -221,26 +199,15 @@ class PriceRepository {
                     }
                 } catch (_: Exception) {
                     // Try next host / symbol
-                } finally {
-                    connection?.disconnect()
                 }
             }
         }
 
         // 2. Fallback to open.er-api.com
-        var erConnection: HttpURLConnection? = null
         try {
-            val url = URL("https://open.er-api.com/v6/latest/USD")
-            erConnection = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 4000
-                readTimeout = 4000
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "NounishLauncher/1.0")
-            }
-            if (erConnection.responseCode == HttpURLConnection.HTTP_OK) {
-                val reader = BufferedReader(InputStreamReader(erConnection.inputStream))
-                val json = JSONObject(reader.use { it.readText() })
+            val body = SimpleHttpClient.getString("https://open.er-api.com/v6/latest/USD", connectTimeoutMs = 4_000, readTimeoutMs = 4_000)
+            if (!body.isNullOrBlank()) {
+                val json = JSONObject(body)
                 val rates = json.optJSONObject("rates")
                 val idrRate = rates?.optDouble("IDR", 0.0) ?: 0.0
                 if (idrRate > 0.0) {
@@ -258,8 +225,6 @@ class PriceRepository {
             }
         } catch (_: Exception) {
             // Fallback failed
-        } finally {
-            erConnection?.disconnect()
         }
 
         Result.failure(RuntimeException("Failed to fetch USD/IDR rate"))
@@ -267,19 +232,10 @@ class PriceRepository {
 
     suspend fun fetchKlines(pair: String): List<Double> = withContext(Dispatchers.IO) {
         val urlString = "https://data-api.binance.vision/api/v3/klines?symbol=$pair&interval=2h&limit=12"
-        var connection: HttpURLConnection? = null
         try {
-            val url = URL(urlString)
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 4000
-                readTimeout = 4000
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "NounishLauncher/1.0")
-            }
-            if (connection.responseCode == HttpURLConnection.HTTP_OK) {
-                val reader = BufferedReader(InputStreamReader(connection.inputStream))
-                val json = JSONArray(reader.use { it.readText() })
+            val body = SimpleHttpClient.getString(urlString, connectTimeoutMs = 4_000, readTimeoutMs = 4_000)
+            if (!body.isNullOrBlank()) {
+                val json = JSONArray(body)
                 val closes = mutableListOf<Double>()
                 for (i in 0 until json.length()) {
                     val bar = json.getJSONArray(i)
@@ -292,8 +248,6 @@ class PriceRepository {
             }
         } catch (_: Exception) {
             emptyList()
-        } finally {
-            connection?.disconnect()
         }
     }
 

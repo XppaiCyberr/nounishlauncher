@@ -2,7 +2,7 @@
 
 A calm, distraction-free, text-only Android launcher designed for pure focus and AMOLED battery efficiency. No icons, no widgets, no ads, no telemetry, and offline by default.
 
-**Version**: `1.1` (versionCode `47`) · **Release APK Footprint**: `~1.24 MB` (1,297,453 bytes)
+**Version**: `1.1.1` (versionCode `48`) · **Release APK Footprint**: `~1.47 MB` (1,540,440 bytes)
 
 ---
 
@@ -63,7 +63,7 @@ A calm, distraction-free, text-only Android launcher designed for pure focus and
 - **Top-Right Noggles Refresh Button**: The top-right refresh action displays `Refresh ⌐◨-◨` when idle and pulses with animated breathing noggles (`Syncing... ⌐◨-◨`) while syncing from the blockchain.
 - **Direct Web3 Voting Actions**: One-tap links (`Vote on nouns.wtf ->`, `nouncil.club ->`, `nouns.game ->`, and `Vote on lilnouns.wtf ->`) open verified decentralized governance frontends directly in the browser.
 - **Dedicated Top Navigation Bar**: Clean `<- Home` and `<- Nouns` navigation bars with quick on-chain refresh on governance screens.
-- **Ergonomic Gesture Navigation**: Swipe right returns to the previous screen (Lil Nouns -> Nouns -> Home), swipe down to pull-to-refresh on-chain data, double-tap to lock screen, or long-press to open Settings. The App Drawer is intentionally disabled on governance screens to ensure uninterrupted vertical list scrolling even when swiping near corners.
+- **Ergonomic Gesture Navigation**: Swipe right returns to the previous screen (Lil Nouns -> Nouns -> Home), swipe down to pull-to-refresh on-chain data, or long-press to open Settings. The App Drawer is intentionally disabled on governance screens to ensure uninterrupted vertical list scrolling even when swiping near corners.
 - **Dedicated Default Gestures**: Swipe left on Home defaults directly to opening fullscreen Governance proposals, cleanly toggleable in Settings under **Gestures -> Swipe left** or **Nouns DAO -> Second home screen (Governance)** and **Third home screen (Lil Nouns DAO)**.
 - **Lil Nouns Digest Swipe-Right Gesture**: Swipe right on Home slides directly into the Lil Nouns Digest timeline screen, displaying real-time on-chain votes, proposals created, voting active, closing soon, delegations, and auctions. Toggleable in Settings under **Gestures -> Swipe right** and **Nouns DAO -> Swipe right gesture (Lil Nouns Digest)**.
 
@@ -104,11 +104,12 @@ A calm, distraction-free, text-only Android launcher designed for pure focus and
   - **Off (Disabled)**: Completely silent, vibration-free operation.
 - **Universal Application**: Seamlessly integrated across pull-to-refresh resistance milestones, gesture triggers (swipe down, screen lock), alphabet index scrubbing (tick on each letter crossed), and one-tap clipboard copy actions.
 
-### 6. Wallpaper Change Support & AMOLED Dark Scrim
+### 6. Wallpaper Change Support, Daily Animated Wallpaper & AMOLED Dark Scrim
+- **Daily Animated Wallpaper (v1.1)**: Stream and cache daily animated WebP artwork from `https://pip.xpp.wtf/xpp.json` via Android's native `ImageDecoder` / `AnimatedImageDrawable` with zero extra image libraries. Automatically pauses animation when the launcher is backgrounded or screen-off, supports instant manual switching / randomization, and offers configurable scale/fit modes (`Fill screen`, `Fit screen`, `Stretch to fill`).
 - **Wallpaper Change Options**: Update the system wallpaper directly from Settings without leaving the launcher:
   - **Gallery / Photos Picker**: Select any photo with native crop-and-set intent (`WallpaperManager.getCropAndSetWallpaperIntent`) and direct bitmap stream fallback.
   - **System Wallpaper & Style Picker**: Direct shortcut to Android's native wallpaper chooser (`Intent.ACTION_SET_WALLPAPER`).
-- **AMOLED Dark Scrim Overlay**: Pair device wallpaper with a customizable dark scrim overlay (adjustable from **50% to 95%**, default **80%**) to ensure typography remains crisp, legible, and AMOLED-friendly over any image.
+- **AMOLED Dark Scrim Overlay**: Pair device or daily animated wallpaper with a customizable dark scrim overlay (adjustable from **50% to 95%**, default **80%**) to ensure typography remains crisp, legible, and AMOLED-friendly over any image.
 
 ### 7. Window Hardware Alpha Compositing Architecture (Zero-Ghosting)
 - **RGBA_8888 Translucent Window Surface**: Explicitly configured via `window.setFormat(PixelFormat.TRANSLUCENT)`, ensuring Android's SurfaceFlinger hardware compositor blends window pixels directly with the wallpaper layer without color-depth reduction or banding artifacts.
@@ -135,7 +136,7 @@ A calm, distraction-free, text-only Android launcher designed for pure focus and
 - **Dedicated Up/Down Reordering**: Reorder pinned shortcuts directly in Settings -> Pinned Apps with dedicated up (`↑`) and down (`↓`) controls without unpinning and re-pinning.
 - **Clean Uninstall Pruning**: Automatically drops uninstalled apps from pinned shortcuts and DataStore, leaving zero dead entries.
 - **Clock & Date Customization**: Choose between System Default (respects Android's 24-hour setting), 24-hour (`HH:mm`), 12-hour with AM/PM (`h:mm a`), or 12-hour without AM/PM (`h:mm`). Includes optional live seconds (`:ss`) and selectable date format presets (`Full`, `Short`, `Standard with year`, `ISO 8601`, `US style`, `Compact`) or custom `SimpleDateFormat` patterns. Tapping the clock launches the system alarm/clock app.
-- **Custom Corner Text (Bottom Right)**: Display custom text (such as your username, handle, or motivational quote) in the bottom-right corner of the Home screen, styled in muted secondary tone. Configurable in Settings (default: `xppaicyber`) or toggled off completely.
+- **Custom Corner Text (Bottom Right)**: Display custom text (such as your username, handle, or motivational quote) in the bottom-right corner of the Home screen, styled in muted secondary tone. Configurable in Settings (default: `⌐◨-◨`) or toggled off completely.
 - **Passive Learning Notes (Top Right or Bottom Right)**: Minimalist card featuring the ethos of Nounish `⌐◨-◨` ("do good with no expectation of return, create positive externalities, embrace absurdity & difference, teach people about nouns & crypto, have fun and be honest. - PIP3"), with tap-to-cycle bites of crypto culture and web3 terminology. Free of distracting swap or dismiss buttons. Tapping the card cycles smoothly to the next tip. Fully configurable in Settings (`Top right (Default)` or `Bottom right` split alongside pinned apps).
 - **Currency Format**: Real-time market prices clearly specify currency format across tickers, headers, and ranges—using `USDT` for Crypto (e.g. `68,450 USDT`) and `IDR` for IDX Saham (e.g. `9,850 IDR`). Configurable in Settings (Suffix, Prefix, or None).
 
@@ -157,9 +158,9 @@ A calm, distraction-free, text-only Android launcher designed for pure focus and
   - **Open App Drawer**: Opens instant search.
   - **Disabled**: Prevents swipe-down action.
 - **Swipe Down in Drawer**: Close App Drawer.
-- **Swipe Left**: Open fullscreen Governance proposals (Nouns DAO secondary home screen).
+- **Swipe Left**: Open fullscreen Governance proposals (Nouns DAO / Lil Nouns DAO), or fall back to an optional user-assigned quick app when governance screens are disabled.
 - **Swipe Right**: Open Lil Nouns Digest timeline (live votes, proposals, delegations) or launch optional user-assigned quick app.
-- **Double-Tap**: Screen lock.
+- **Double-Tap**: Toggle hiding/showing all home screen widgets and scrim for an unobstructed view of your wallpaper.
 - **Long-Press Background**: Open Settings.
 - **System Navigation Support (Gestures & 3-Button)**: Fully compatible with Android 10+ gesture navigation and legacy 3-button navigation. Features official Android 13/14+ Predictive Back gesture animations (`enableOnBackInvokedCallback="true"`) and zero-contrast transparent bars (`enforceNavigationBarContrast="false"`). Includes a direct System Navigation action in Settings -> Gestures to open the device's navigation settings.
 - **Full-Screen Gesture Mode**: Toggleable setting in Settings -> Gestures that hides the system navigation bar for an immersive edge-to-edge experience across all launcher screens, allowing pinned apps and widgets to expand to full height while preserving transient swipe gesture access.
@@ -174,17 +175,17 @@ A calm, distraction-free, text-only Android launcher designed for pure focus and
 
 | Layer | Component | Details |
 |---|---|---|
-| **Language** | Kotlin 1.9.24 | Coroutines, Flow, StateFlow, immutable data models |
-| **UI Toolkit** | Jetpack Compose (Material3) | Compose BOM `2024.04.01`, hardware-accelerated 120 FPS rendering |
-| **Android SDK** | Min SDK 26 · Target SDK 34 · Compile SDK 34 | Android 8.0 (Oreo) through Android 14+ |
-| **Architecture** | Single Activity + MVI / MVVM | `MainActivity` coordinating `MainViewModel`, immutable StateFlows |
+| **Language** | Kotlin 2.1.20 | Coroutines, Flow, StateFlow, immutable data models, Compose Strong Skipping Mode |
+| **UI Toolkit** | Jetpack Compose (Material3) | Compose BOM `2025.05.00`, hardware-accelerated 120 FPS rendering |
+| **Android SDK** | Min SDK 26 · Target SDK 36 · Compile SDK 36.1 | Android 8.0 (Oreo) through Android 16 |
+| **Architecture** | Single Activity + Coordinators + MVI / MVVM | `MainActivity` + `MainViewModel` delegating to `MarketFeedCoordinator`, `GovernanceCoordinator`, `DailyWallpaperCoordinator` |
 | **Compositing** | Hardware Alpha Compositing | `PixelFormat.TRANSLUCENT` (RGBA_8888), `windowIsTranslucent`, static root scrim layer, `AnimatedContent` transitions |
 | **Haptics** | `LauncherHaptic` Utility | 4 configurable intensity levels (`Standard`, `Subtle`, `Firm`, `Off`) |
 | **Calculator** | `MathEvaluator` Engine | Zero-dependency recursive descent parser for arithmetic expressions |
 | **Shortcuts** | Android `LauncherApps` API | Deep app shortcuts querying (dynamic, manifest, pinned) for Android 7.1+ |
-| **Storage & Persistence** | Jetpack DataStore Preferences | Asynchronous, thread-safe disk persistence for settings and cached data |
+| **Storage & Persistence** | Jetpack DataStore (`1.1.4`) + `FeedCacheStore` | User preferences in DataStore; volatile market/DAO caches decoupled into throttled `feed_cache.json` |
 | **Document Access** | Android Storage Access Framework (SAF) | Permissionless, offline JSON backup and restore (`CreateDocument` / `OpenDocument`) |
-| **Networking** | Java `HttpURLConnection` & RFC 6455 `SSLSocket` | Zero external network libraries; `org.json` parser; WebSocket client |
+| **Networking** | `SimpleHttpClient` (`HttpURLConnection`) & RFC 6455 `SSLSocket` | Zero external network libraries; shared HTTP helper; WebSocket client with Ping/Pong & fragmentation support |
 | **Footprint & Optimization** | R8 Full Mode & Resource Shrinking | Minified bytecode; **~1.18 MB** release APK (1,242,061 bytes) |
 
 ---
@@ -201,27 +202,40 @@ nounishlauncher/
 │       │   ├── AndroidManifest.xml              # HOME launcher declaration, permissions, <queries>
 │       │   ├── java/com/nounish/launcher/
 │       │   │   ├── MainActivity.kt              # SingleTask activity, SAF backup/restore, screen transitions
-│       │   │   ├── MainViewModel.kt             # StateFlow coordination (apps, search, settings, crypto, labels)
+│       │   │   ├── MainViewModel.kt             # Thin StateFlow orchestrator delegating to coordinators
+│       │   │   ├── coordinator/
+│       │   │   │   ├── MarketFeedCoordinator.kt # Crypto/IDX polling, WebSocket lifecycle, swipe/refresh resolvers
+│       │   │   │   ├── GovernanceCoordinator.kt # Nouns & Lil Nouns auction/proposals/digest pagination & ENS
+│       │   │   │   └── DailyWallpaperCoordinator.kt # Daily WebP sync, cycle & randomize coordination
 │       │   │   ├── model/
 │       │   │   │   ├── AppItem.kt               # App item model (labels, composite keys, user handles)
 │       │   │   │   ├── AppShortcut.kt           # Deep shortcut model (dynamic, manifest, pinned)
 │       │   │   │   └── PassiveNote.kt           # Passive learning notes model and Nounish definitions
 │       │   │   ├── data/
-│       │   │   │   ├── AppRepository.kt         # PackageManager & LauncherApps loader, deep shortcuts
-│       │   │   │   ├── SettingsStore.kt         # Jetpack DataStore wrapper, JSON backup/restore serialization
+│       │   │   │   ├── SimpleHttpClient.kt      # Shared zero-dependency HTTP GET/POST/download helper
+│       │   │   │   ├── FeedCacheStore.kt        # Decoupled in-memory + throttled JSON disk cache for feeds
+│       │   │   │   ├── AppRepository.kt         # LauncherApps loader, deep shortcuts, callback cleanup
+│       │   │   │   ├── SettingsStore.kt         # Jetpack DataStore wrapper for user preferences & JSON backup
 │       │   │   │   ├── PriceRepository.kt       # Binance 24hr ticker, sparklines, rate-limit backoff
 │       │   │   │   ├── IdxRepository.kt         # IDX stock quotes, indices, top gainers/losers, formatting
 │       │   │   │   ├── NounsRepository.kt       # Nouns DAO governance proposals & candidates loader
 │       │   │   │   ├── LilNounsRepository.kt    # Lil Nouns DAO subgraph & Ethereum RPC proposals loader
-│       │   │   │   ├── BinanceWebSocketClient.kt# Native RFC 6455 WebSocket client for live Home stream
+│       │   │   │   ├── DailyWallpaperRepository.kt # Daily WebP manifest & disk cache repository
+│       │   │   │   ├── BinanceWebSocketClient.kt# Native RFC 6455 WebSocket client (fragmentation & Ping/Pong)
 │       │   │   │   ├── IconCache.kt             # LRU memory cache for app icons
+│       │   │   │   ├── NounsImageCache.kt       # Memory + disk cache for pixel-art Noun avatars
 │       │   │   │   └── NetworkHelper.kt         # Metered network and battery saver detection
 │       │   │   ├── ui/
-│       │   │   │   ├── HomeScreen.kt            # Clock, date, market overview, text sparklines, pinned apps
+│       │   │   │   ├── HomeScreen.kt            # Home screen layout orchestrator (`HomeUiState` + `HomeAction`)
+│       │   │   │   ├── home/                    # Isolated clock/countdown, market widgets, Nouns widgets
 │       │   │   │   ├── GovernanceScreen.kt      # Full-screen Nouns DAO governance proposals & candidates space
 │       │   │   │   ├── LilGovernanceScreen.kt   # Full-screen Lil Nouns DAO governance proposals space
+│       │   │   │   ├── LilDigestScreen.kt       # Full-screen Lil Nouns Digest live activity timeline
+│       │   │   │   ├── governance/              # Shared Noggles loaders, proposal cards, filter chips
 │       │   │   │   ├── DrawerScreen.kt          # Search bar, recent apps, calculator row, Niagara wave index
-│       │   │   │   ├── SettingsScreen.kt        # Settings hub, accent dialog, wallpaper, haptic level, SAF
+│       │   │   │   ├── SettingsScreen.kt        # Settings hub router (`SettingsAction`)
+│       │   │   │   ├── settings/                # Per-category settings sections & shared option/input dialogs
+│       │   │   │   ├── DailyWallpaperBackground.kt # Native AnimatedImageDrawable WebP background renderer
 │       │   │   │   ├── GestureModifier.kt       # Gesture detection for swipes, taps, and long-presses
 │       │   │   │   └── theme/
 │       │   │   │       ├── Color.kt             # AMOLED pitch black, accent colors (Red, Amber, Mint, Slate, Lavender)
@@ -229,11 +243,10 @@ nounishlauncher/
 │       │   │   │       └── Theme.kt             # Dynamic Compose theme provider and static scrim background
 │       │   │   ├── util/
 │       │   │   │   ├── LauncherHaptic.kt        # Multi-level haptic feedback dispatcher (Standard, Subtle, Firm, Off)
+│       │   │   │   ├── SystemNavigationHelper.kt# System navigation settings launcher helper
 │       │   │   │   └── MathEvaluator.kt         # Zero-dependency arithmetic tokenizer & recursive descent evaluator
 │       │   │   └── service/
-│       │   │       ├── LockScreenService.kt     # Screen lock accessibility action
-│       │   │       ├── NotificationHelper.kt    # Notification shade expansion via StatusBarManager reflection
-│       │   │       └── PackageChangeReceiver.kt # BroadcastReceiver for app install/uninstall updates
+│       │   │       └── NotificationHelper.kt    # Notification shade expansion via StatusBarManager reflection
 │       │   └── res/
 │       │       ├── drawable/                    # Vector assets (ic_launcher_foreground/background, app_logo)
 │       │       ├── mipmap-anydpi-v26/           # Adaptive launcher icons with monochrome theming
@@ -279,7 +292,7 @@ $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
 
 ### Prerequisites
 - JDK 17 or JDK 21 (e.g. from Android Studio JBR: `C:\Program Files\Android\Android Studio\jbr`)
-- Android SDK Platform 34 & Build-Tools 34.0.0
+- Android SDK Platform 36.1 & Build-Tools 36.1.0
 
 ### Build Debug APK
 ```powershell
@@ -305,7 +318,8 @@ Output: `app/build/outputs/bundle/release/app-release.aab`
 For step-by-step Google Play publishing requirements, package visibility compliance, Data Safety declarations, and privacy policy templates, see [PLAY_STORE_COMPLIANCE_GUIDE.md](PLAY_STORE_COMPLIANCE_GUIDE.md).
 
 ### Automated CI / GitHub Releases
-A GitHub Actions workflow (`.github/workflows/release.yml`) automatically builds the signed, minified release APK and attaches it to GitHub Releases whenever a git tag is pushed:
+- **Continuous Integration** (`.github/workflows/ci.yml`): Runs unit tests (`testDebugUnitTest`) and Android Lint (`lintDebug`) on every push and pull request.
+- **Automated Releases** (`.github/workflows/release.yml`): Verifies unit tests, builds both the signed minified `.apk` and Play Store `.aab` bundle with SHA-256 checksums, and attaches them to GitHub Releases whenever a `v*` git tag is pushed:
 ```bash
 git tag v1.0.24
 git push origin v1.0.24

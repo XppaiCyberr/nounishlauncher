@@ -1,10 +1,9 @@
-name: Release APK
+name: Release APK & AAB
 
 on:
   push:
     tags:
       - 'v*'
-      - '*'
   workflow_dispatch:
 
 permissions:
@@ -12,7 +11,7 @@ permissions:
 
 jobs:
   build-and-release:
-    name: Build & Release APK
+    name: Test, Build & Release
     runs-on: ubuntu-latest
 
     steps:
@@ -28,36 +27,50 @@ jobs:
           java-version: '21'
           cache: 'gradle'
 
+      - name: Accept Android SDK Licenses
+        run: |
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          fi
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Release APK
-        run: ./gradlew assembleRelease --stacktrace
+      - name: Run Unit Tests
+        run: ./gradlew testDebugUnitTest --stacktrace
 
-      - name: Prepare APK Asset
+      - name: Build Release APK & App Bundle
+        run: ./gradlew assembleRelease bundleRelease --stacktrace
+
+      - name: Prepare Release Assets & SHA-256 Checksums
         run: |
           TAG_NAME="${GITHUB_REF_NAME:-latest}"
-          APK_PATH="app/build/outputs/apk/release/app-release.apk"
-          DEST_PATH="app/build/outputs/apk/release/NounishLauncher-${TAG_NAME}.apk"
-          cp "$APK_PATH" "$DEST_PATH"
-          echo "APK prepared at: $DEST_PATH"
-          ls -lh "$DEST_PATH"
+          OUT_DIR="app/build/outputs/release-assets"
+          mkdir -p "$OUT_DIR"
+          cp "app/build/outputs/apk/release/app-release.apk" "$OUT_DIR/NounishLauncher-${TAG_NAME}.apk"
+          cp "app/build/outputs/bundle/release/app-release.aab" "$OUT_DIR/NounishLauncher-${TAG_NAME}.aab"
+          (cd "$OUT_DIR" && sha256sum "NounishLauncher-${TAG_NAME}.apk" "NounishLauncher-${TAG_NAME}.aab" > "SHA256SUMS.txt")
+          ls -lh "$OUT_DIR"
+          cat "$OUT_DIR/SHA256SUMS.txt"
 
-      - name: Upload APK to GitHub Release
+      - name: Upload Assets to GitHub Release
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
         with:
           files: |
-            app/build/outputs/apk/release/NounishLauncher-*.apk
+            app/build/outputs/release-assets/NounishLauncher-*.apk
+            app/build/outputs/release-assets/NounishLauncher-*.aab
+            app/build/outputs/release-assets/SHA256SUMS.txt
           generate_release_notes: true
           draft: false
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Upload Build Artifact
+      - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: NounishLauncher-Release-APK
-          path: app/build/outputs/apk/release/*.apk
+          name: NounishLauncher-Release-Assets
+          path: app/build/outputs/release-assets/*
           retention-days: 14

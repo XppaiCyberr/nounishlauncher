@@ -5,9 +5,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.time.LocalDate
 
 data class DailyWallpaperEntry(
@@ -216,65 +213,9 @@ class DailyWallpaperRepository(private val context: Context) {
         }
     }
 
-    private fun fetchString(urlStr: String): String? {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 8_000
-                readTimeout = 10_000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "NounishLauncher/1.0")
-                setRequestProperty("Accept", "application/json")
-            }
-            if (conn.responseCode in 200..299) {
-                conn.inputStream.bufferedReader().use { it.readText() }
-            } else {
-                null
-            }
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn?.disconnect()
-        }
-    }
+    private fun fetchString(urlStr: String): String? =
+        SimpleHttpClient.getString(urlStr, connectTimeoutMs = 8_000, readTimeoutMs = 10_000)
 
-    private fun downloadFile(urlStr: String, targetFile: File): Boolean {
-        var conn: HttpURLConnection? = null
-        val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
-        return try {
-            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10_000
-                readTimeout = 20_000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "NounishLauncher/1.0")
-            }
-            if (conn.responseCode in 200..299) {
-                conn.inputStream.use { input ->
-                    FileOutputStream(tmpFile).use { output ->
-                        val buffer = ByteArray(8192)
-                        var bytesRead: Int
-                        while (input.read(buffer).also { bytesRead = it } != -1) {
-                            output.write(buffer, 0, bytesRead)
-                        }
-                    }
-                }
-                if (tmpFile.exists() && tmpFile.length() > 0L) {
-                    if (targetFile.exists()) targetFile.delete()
-                    tmpFile.renameTo(targetFile)
-                } else {
-                    tmpFile.delete()
-                    false
-                }
-            } else {
-                false
-            }
-        } catch (_: Exception) {
-            tmpFile.delete()
-            false
-        } finally {
-            conn?.disconnect()
-        }
-    }
+    private fun downloadFile(urlStr: String, targetFile: File): Boolean =
+        SimpleHttpClient.downloadToFile(urlStr, targetFile, connectTimeoutMs = 10_000, readTimeoutMs = 20_000)
 }
