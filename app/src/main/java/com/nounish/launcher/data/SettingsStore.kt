@@ -85,7 +85,10 @@ data class LauncherSettings(
     val enableGovernanceScreen: Boolean = true,
     val enableLilGovernanceScreen: Boolean = true,
     val enableLilDigestScreen: Boolean = true,
-    val fullScreenGestureMode: Boolean = false
+    val fullScreenGestureMode: Boolean = false,
+    val autoFocusSearch: Boolean = false,
+    val customEthereumRpcUrl: String = "",
+    val dailyWallpaperManifestUrl: String = ""
 )
 
 class SettingsStore(private val context: Context) {
@@ -159,6 +162,30 @@ class SettingsStore(private val context: Context) {
         private val KEY_ENABLE_LIL_GOVERNANCE_SCREEN = booleanPreferencesKey("enable_lil_governance_screen")
         private val KEY_ENABLE_LIL_DIGEST_SCREEN = booleanPreferencesKey("enable_lil_digest_screen")
         private val KEY_FULL_SCREEN_GESTURE_MODE = booleanPreferencesKey("full_screen_gesture_mode")
+        private val KEY_AUTO_FOCUS_SEARCH = booleanPreferencesKey("auto_focus_search")
+        private val KEY_CUSTOM_ETHEREUM_RPC_URL = stringPreferencesKey("custom_ethereum_rpc_url")
+        private val KEY_DAILY_WALLPAPER_MANIFEST_URL = stringPreferencesKey("daily_wallpaper_manifest_url")
+
+        /**
+         * Normalizes user-entered HTTP/HTTPS endpoint URLs; returns "" when empty or invalid.
+         */
+        fun normalizeHttpUrl(raw: String?): String {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return ""
+            val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true)
+            ) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+            return try {
+                val uri = java.net.URI(withScheme)
+                if (uri.host.isNullOrBlank()) "" else withScheme
+            } catch (_: Exception) {
+                ""
+            }
+        }
     }
 
     val settingsFlow: Flow<LauncherSettings> = context.dataStore.data.map { prefs ->
@@ -256,7 +283,10 @@ class SettingsStore(private val context: Context) {
             enableGovernanceScreen = prefs[KEY_ENABLE_GOVERNANCE_SCREEN] ?: true,
             enableLilGovernanceScreen = prefs[KEY_ENABLE_LIL_GOVERNANCE_SCREEN] ?: true,
             enableLilDigestScreen = prefs[KEY_ENABLE_LIL_DIGEST_SCREEN] ?: true,
-            fullScreenGestureMode = prefs[KEY_FULL_SCREEN_GESTURE_MODE] ?: false
+            fullScreenGestureMode = prefs[KEY_FULL_SCREEN_GESTURE_MODE] ?: false,
+            autoFocusSearch = prefs[KEY_AUTO_FOCUS_SEARCH] ?: false,
+            customEthereumRpcUrl = prefs[KEY_CUSTOM_ETHEREUM_RPC_URL] ?: "",
+            dailyWallpaperManifestUrl = prefs[KEY_DAILY_WALLPAPER_MANIFEST_URL] ?: ""
         )
     }
 
@@ -422,6 +452,13 @@ class SettingsStore(private val context: Context) {
     suspend fun setEnableLilGovernanceScreen(enable: Boolean) { context.dataStore.edit { it[KEY_ENABLE_LIL_GOVERNANCE_SCREEN] = enable } }
     suspend fun setEnableLilDigestScreen(enable: Boolean) { context.dataStore.edit { it[KEY_ENABLE_LIL_DIGEST_SCREEN] = enable } }
     suspend fun setFullScreenGestureMode(enable: Boolean) { context.dataStore.edit { it[KEY_FULL_SCREEN_GESTURE_MODE] = enable } }
+    suspend fun setAutoFocusSearch(enable: Boolean) { context.dataStore.edit { it[KEY_AUTO_FOCUS_SEARCH] = enable } }
+    suspend fun setCustomEthereumRpcUrl(url: String) {
+        context.dataStore.edit { it[KEY_CUSTOM_ETHEREUM_RPC_URL] = normalizeHttpUrl(url) }
+    }
+    suspend fun setDailyWallpaperManifestUrl(url: String) {
+        context.dataStore.edit { it[KEY_DAILY_WALLPAPER_MANIFEST_URL] = normalizeHttpUrl(url) }
+    }
     suspend fun setShowHomeNouns(show: Boolean) { context.dataStore.edit { it[KEY_SHOW_HOME_NOUNS] = show } }
     suspend fun setShowNounsAuction(show: Boolean) { context.dataStore.edit { it[KEY_SHOW_NOUNS_AUCTION] = show } }
     suspend fun setNounsStatusFilter(filter: String) { context.dataStore.edit { it[KEY_NOUNS_STATUS_FILTER] = filter } }
@@ -507,6 +544,9 @@ class SettingsStore(private val context: Context) {
         root.put("enableLilGovernanceScreen", settings.enableLilGovernanceScreen)
         root.put("enableLilDigestScreen", settings.enableLilDigestScreen)
         root.put("fullScreenGestureMode", settings.fullScreenGestureMode)
+        root.put("autoFocusSearch", settings.autoFocusSearch)
+        root.put("customEthereumRpcUrl", settings.customEthereumRpcUrl)
+        root.put("dailyWallpaperManifestUrl", settings.dailyWallpaperManifestUrl)
 
         return root.toString(2)
     }
@@ -625,6 +665,13 @@ class SettingsStore(private val context: Context) {
                 if (root.has("enableLilGovernanceScreen")) prefs[KEY_ENABLE_LIL_GOVERNANCE_SCREEN] = root.getBoolean("enableLilGovernanceScreen")
                 if (root.has("enableLilDigestScreen")) prefs[KEY_ENABLE_LIL_DIGEST_SCREEN] = root.getBoolean("enableLilDigestScreen")
                 if (root.has("fullScreenGestureMode")) prefs[KEY_FULL_SCREEN_GESTURE_MODE] = root.getBoolean("fullScreenGestureMode")
+                if (root.has("autoFocusSearch")) prefs[KEY_AUTO_FOCUS_SEARCH] = root.getBoolean("autoFocusSearch")
+                if (root.has("customEthereumRpcUrl")) {
+                    prefs[KEY_CUSTOM_ETHEREUM_RPC_URL] = normalizeHttpUrl(root.optString("customEthereumRpcUrl", ""))
+                }
+                if (root.has("dailyWallpaperManifestUrl")) {
+                    prefs[KEY_DAILY_WALLPAPER_MANIFEST_URL] = normalizeHttpUrl(root.optString("dailyWallpaperManifestUrl", ""))
+                }
             }
             true
         } catch (_: Exception) {

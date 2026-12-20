@@ -16,11 +16,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.nounish.launcher.data.DailyWallpaperRepository
 import com.nounish.launcher.data.LauncherSettings
 import com.nounish.launcher.ui.theme.LauncherTheme
 import com.nounish.launcher.ui.theme.getAccentColor
@@ -38,22 +41,38 @@ import kotlin.math.abs
 fun ThemeSettingsSection(
     settings: LauncherSettings,
     dailyWallpaperStatus: String,
-    onAction: (SettingsAction) -> Unit
+    onAction: (SettingsAction) -> Unit,
+    focusItemKey: String? = null
 ) {
     val colors = LauncherTheme.colors
     val typography = LauncherTheme.typography
+    val listState = rememberLazyListState()
 
     var showWallpaperDimDialog by remember { mutableStateOf(false) }
     var showWallpaperScaleDialog by remember { mutableStateOf(false) }
     var showChangeWallpaperDialog by remember { mutableStateOf(false) }
+    var showManifestUrlDialog by remember { mutableStateOf(false) }
     var showAccentColorDialog by remember { mutableStateOf(false) }
     var showHapticDialog by remember { mutableStateOf(false) }
     var showFontSizeDialog by remember { mutableStateOf(false) }
 
+    val effectiveManifestUrl = DailyWallpaperRepository.resolveManifestUrl(settings.dailyWallpaperManifestUrl)
+
+    var itemCounter = 0
+    var targetScrollIdx = -1
+    fun track(key: String) {
+        if (key == focusItemKey && targetScrollIdx < 0) {
+            targetScrollIdx = itemCounter
+        }
+        itemCounter++
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        track("light_theme")
         item {
             SettingsSwitchRow(
                 title = "Light theme",
@@ -63,6 +82,7 @@ fun ThemeSettingsSection(
             )
         }
 
+        track("show_wallpaper")
         item {
             SettingsSwitchRow(
                 title = "Show system wallpaper",
@@ -76,11 +96,13 @@ fun ThemeSettingsSection(
             )
         }
 
+        track("daily_wallpaper")
         item {
+            val host = runCatching { java.net.URI(effectiveManifestUrl).host }.getOrNull() ?: "pip.xpp.wtf"
             SettingsSwitchRow(
                 title = "Daily animated wallpaper",
                 subtitle = if (settings.enableDailyWallpaper) {
-                    "Auto-rotates daily from pip.xpp.wtf (WebP)"
+                    "Auto-rotates daily from $host (WebP)"
                 } else {
                     "Disabled · Streams & caches daily WebP"
                 },
@@ -89,7 +111,19 @@ fun ThemeSettingsSection(
             )
         }
 
+        track("daily_wallpaper_url")
+        item {
+            SettingsActionRow(
+                title = "Daily wallpaper manifest URL",
+                subtitle = settings.dailyWallpaperManifestUrl.ifBlank {
+                    "Default (${DailyWallpaperRepository.MANIFEST_URL})"
+                },
+                onClick = { showManifestUrlDialog = true }
+            )
+        }
+
         if (settings.enableDailyWallpaper) {
+            track("cycle_daily_wallpaper")
             item {
                 SettingsActionRow(
                     title = "Switch daily wallpaper now",
@@ -98,14 +132,16 @@ fun ThemeSettingsSection(
                 )
             }
 
+            track("randomize_daily_wallpaper")
             item {
                 SettingsActionRow(
                     title = "Randomize wallpaper",
-                    subtitle = "Pick a random wallpaper from xpp.json manifest",
+                    subtitle = "Pick a random wallpaper from manifest",
                     onClick = { onAction(SettingsAction.RandomizeDailyWallpaper) }
                 )
             }
 
+            track("wallpaper_scale")
             item {
                 val scaleLabel = when (settings.dailyWallpaperScaleMode) {
                     "fit_center" -> "Fit screen (Show full artwork)"
@@ -121,6 +157,7 @@ fun ThemeSettingsSection(
         }
 
         if (settings.showWallpaper || settings.enableDailyWallpaper) {
+            track("wallpaper_scrim")
             item {
                 SettingsActionRow(
                     title = "Wallpaper dark scrim level",
@@ -130,6 +167,7 @@ fun ThemeSettingsSection(
             }
         }
 
+        track("change_wallpaper")
         item {
             SettingsActionRow(
                 title = "Change wallpaper",
@@ -147,6 +185,7 @@ fun ThemeSettingsSection(
             else -> "Pure Monochrome (Default)"
         }
 
+        track("accent_color")
         item {
             SettingsActionRow(
                 title = "Accent color",
@@ -162,6 +201,7 @@ fun ThemeSettingsSection(
             else -> "Standard (Default)"
         }
 
+        track("haptics")
         item {
             SettingsActionRow(
                 title = "Haptic feedback intensity",
@@ -170,6 +210,7 @@ fun ThemeSettingsSection(
             )
         }
 
+        track("monospace")
         item {
             SettingsSwitchRow(
                 title = "Monospace font",
@@ -189,6 +230,7 @@ fun ThemeSettingsSection(
             else -> "Default (100%)"
         }
 
+        track("font_size")
         item {
             SettingsActionRow(
                 title = "Font size",
@@ -197,6 +239,7 @@ fun ThemeSettingsSection(
             )
         }
 
+        track("show_app_icons")
         item {
             SettingsSwitchRow(
                 title = "Show app icons",
@@ -207,6 +250,7 @@ fun ThemeSettingsSection(
         }
 
         if (settings.showAppIcons) {
+            track("monochrome_icons")
             item {
                 SettingsSwitchRow(
                     title = "Monochrome icons",
@@ -218,6 +262,28 @@ fun ThemeSettingsSection(
         }
 
         item { Spacer(modifier = Modifier.height(24.dp)) }
+    }
+
+    LaunchedEffect(focusItemKey, targetScrollIdx) {
+        if (focusItemKey != null && targetScrollIdx >= 0) {
+            listState.animateScrollToItem(targetScrollIdx)
+        }
+    }
+
+    if (showManifestUrlDialog) {
+        SettingsTextInputDialog(
+            title = "Daily Wallpaper Manifest URL",
+            description = "Enter a JSON manifest URL matching {\"wallpapers\": [{\"id\": \"...\", \"url\": \"https://...\"}]}. Leave blank for default:",
+            initialValue = settings.dailyWallpaperManifestUrl,
+            onConfirm = { onAction(SettingsAction.UpdateDailyWallpaperManifestUrl(it)) },
+            onDismiss = { showManifestUrlDialog = false },
+            dismissLabel = if (settings.dailyWallpaperManifestUrl.isNotBlank()) "Reset Default" else "Cancel",
+            onSecondaryAction = if (settings.dailyWallpaperManifestUrl.isNotBlank()) {
+                { onAction(SettingsAction.UpdateDailyWallpaperManifestUrl("")) }
+            } else {
+                null
+            }
+        )
     }
 
     if (showFontSizeDialog) {

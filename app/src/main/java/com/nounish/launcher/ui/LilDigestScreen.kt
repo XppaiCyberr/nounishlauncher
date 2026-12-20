@@ -117,14 +117,14 @@ fun LilDigestScreen(
             .statusBarsPadding()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
             .launcherGestures(
-                onSwipeLeft = onBack,
-                onSwipeRight = onBack,
                 onSwipeDown = {
                     LauncherHaptic.performStrong(haptic, hapticFeedbackLevel)
                     onRefresh()
                 },
-                onDoubleTap = onDoubleTap,
-                onLongPress = onOpenSettings
+                onDoubleTap = null,
+                onLongPress = onOpenSettings,
+                enableSwipeLeftGesture = false,
+                enableSwipeRightGesture = false
             )
             .padding(horizontal = 16.dp)
     ) {

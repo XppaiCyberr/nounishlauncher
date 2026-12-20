@@ -91,10 +91,14 @@ class GovernanceCoordinator(
     val hasMoreCandidates: StateFlow<Boolean> = _hasMoreCandidates.asStateFlow()
 
     val governanceProposalsList: StateFlow<List<NounsProposalUi>> = combine(
-        homeNounsList,
+        cacheStore.cache.map { it.nounsProposals to it.nounsTimestamp }.distinctUntilChanged(),
         _olderProposals,
         _ensResolvedTrigger
-    ) { baseList, olderList, _ ->
+    ) { (cached, timestamp), olderList, _ ->
+        val now = System.currentTimeMillis()
+        val isStale = timestamp <= 0L || (now - timestamp) > 300_000L
+        val ageMarker = if (isStale && timestamp > 0L) PriceRepository.formatAgeMarker(timestamp) else ""
+        val baseList = cached.map { it.toProposalUi(isStale, ageMarker) }
         if (olderList.isEmpty()) {
             baseList
         } else {
@@ -205,7 +209,10 @@ class GovernanceCoordinator(
             snap.nounsCandidates.forEach { if (it.proposer.isNotBlank()) addresses.add(it.proposer) }
             snap.lilNounsProposals.forEach { if (it.proposer.isNotBlank()) addresses.add(it.proposer) }
             if (addresses.isNotEmpty()) {
-                val resolved = nounsRepository.resolveEnsNames(addresses)
+                val resolved = nounsRepository.resolveEnsNames(
+                    addresses = addresses,
+                    customRpcUrl = settingsFlow.value.customEthereumRpcUrl
+                )
                 if (resolved.values.any { it.isNotBlank() }) {
                     _ensResolvedTrigger.value = System.currentTimeMillis()
                 }
@@ -247,9 +254,14 @@ class GovernanceCoordinator(
         val currentSettings = settingsFlow.value
         if (!currentSettings.showNounsAuction && !currentSettings.showHomeNouns && !currentSettings.enableGovernanceScreen) return
 
-        val auction = nounsRepository.fetchCurrentAuction().getOrNull() ?: return
+        val auction = nounsRepository.fetchCurrentAuction(
+            customRpcUrl = currentSettings.customEthereumRpcUrl
+        ).getOrNull() ?: return
         val now = System.currentTimeMillis()
-        nounsRepository.resolveEnsNames(listOf(auction.bidder))
+        nounsRepository.resolveEnsNames(
+            addresses = listOf(auction.bidder),
+            customRpcUrl = currentSettings.customEthereumRpcUrl
+        )
         cacheStore.updateNounsAuction(
             CachedNounsAuction(
                 nounId = auction.nounId,
@@ -274,30 +286,45 @@ class GovernanceCoordinator(
             NounsRepository.cacheProposalTitle(cached.id, cached.title)
         }
 
-        val proposals = nounsRepository.fetchProposals(
-            limit = 15,
-            status = currentSettings.nounsStatusFilter
-        ).getOrNull()
-        if (!proposals.isNullOrEmpty()) {
-            val now = System.currentTimeMillis()
-            nounsRepository.resolveEnsNames(proposals.map { it.proposer })
-            val cachedList = proposals.map { p ->
-                CachedNounsProposal(
-                    id = p.id,
-                    title = p.title,
-                    statusLabel = p.statusLabel,
-                    statusIndex = p.statusIndex,
-                    proposer = p.proposer,
-                    forVotes = p.forVotes,
-                    againstVotes = p.againstVotes,
-                    abstainVotes = p.abstainVotes,
-                    quorum = p.quorum,
-                    timestamp = now
-                )
-            }
-            cacheStore.updateNounsProposals(cachedList, now)
-            _ensResolvedTrigger.value = now
+        // Fetch unfiltered window when full Governance screen is enabled so all filter tabs stay complete
+        val fetchAllForGovernance = currentSettings.enableGovernanceScreen
+        val queryStatus = if (fetchAllForGovernance) "All" else currentSettings.nounsStatusFilter
+        val queryLimit = if (fetchAllForGovernance && !currentSettings.nounsStatusFilter.equals("All", ignoreCase = true)) {
+            25
+        } else {
+            15
         }
+
+        val result = nounsRepository.fetchProposals(
+            limit = queryLimit,
+            status = queryStatus,
+            customRpcUrl = currentSettings.customEthereumRpcUrl
+        )
+        val proposals = result.getOrNull() ?: return
+        val now = System.currentTimeMillis()
+        if (proposals.isNotEmpty()) {
+            nounsRepository.resolveEnsNames(
+                addresses = proposals.map { it.proposer },
+                customRpcUrl = currentSettings.customEthereumRpcUrl
+            )
+        }
+        val cachedList = proposals.map { p ->
+            CachedNounsProposal(
+                id = p.id,
+                title = p.title,
+                statusLabel = p.statusLabel,
+                statusIndex = p.statusIndex,
+                proposer = p.proposer,
+                forVotes = p.forVotes,
+                againstVotes = p.againstVotes,
+                abstainVotes = p.abstainVotes,
+                quorum = p.quorum,
+                timestamp = now
+            )
+        }
+        // Always update cache on RPC success (even if empty) so expired proposals do not freeze
+        cacheStore.updateNounsProposals(cachedList, now)
+        _ensResolvedTrigger.value = now
     }
 
     suspend fun fetchNounsCandidates() {
@@ -305,10 +332,16 @@ class GovernanceCoordinator(
         if (!currentSettings.showHomeNouns && !currentSettings.enableGovernanceScreen) return
         if (currentSettings.nounsDisplayMode == "proposals" && !currentSettings.enableGovernanceScreen) return
 
-        val candidates = nounsRepository.fetchCandidates(limit = 10).getOrNull()
+        val candidates = nounsRepository.fetchCandidates(
+            limit = 10,
+            customRpcUrl = currentSettings.customEthereumRpcUrl
+        ).getOrNull()
         if (!candidates.isNullOrEmpty()) {
             val now = System.currentTimeMillis()
-            nounsRepository.resolveEnsNames(candidates.map { it.proposer })
+            nounsRepository.resolveEnsNames(
+                addresses = candidates.map { it.proposer },
+                customRpcUrl = currentSettings.customEthereumRpcUrl
+            )
             val cachedList = candidates.map { c ->
                 CachedNounsCandidate(
                     slug = c.slug,
@@ -323,12 +356,20 @@ class GovernanceCoordinator(
     }
 
     suspend fun fetchLilProposals() {
-        if (!settingsFlow.value.enableLilGovernanceScreen) return
+        val currentSettings = settingsFlow.value
+        if (!currentSettings.enableLilGovernanceScreen) return
 
-        val proposals = lilNounsRepository.fetchProposals(limit = 15, skip = 0).getOrNull()
+        val proposals = lilNounsRepository.fetchProposals(
+            limit = 15,
+            skip = 0,
+            customRpcUrl = currentSettings.customEthereumRpcUrl
+        ).getOrNull()
         if (!proposals.isNullOrEmpty()) {
             val now = System.currentTimeMillis()
-            nounsRepository.resolveEnsNames(proposals.map { it.proposer })
+            nounsRepository.resolveEnsNames(
+                addresses = proposals.map { it.proposer },
+                customRpcUrl = currentSettings.customEthereumRpcUrl
+            )
             val cachedList = proposals.map { p ->
                 CachedNounsProposal(
                     id = p.id,
@@ -359,7 +400,12 @@ class GovernanceCoordinator(
                 if (e.actor.isNotBlank()) addresses.add(e.actor)
                 if (e.counterpart.isNotBlank()) addresses.add(e.counterpart)
             }
-            if (addresses.isNotEmpty()) nounsRepository.resolveEnsNames(addresses)
+            if (addresses.isNotEmpty()) {
+                nounsRepository.resolveEnsNames(
+                    addresses = addresses,
+                    customRpcUrl = settingsFlow.value.customEthereumRpcUrl
+                )
+            }
             _lilDigestCursor.value = page.nextCursor
             val cachedList = page.events.map { e ->
                 CachedLilDigestEvent(
@@ -389,15 +435,21 @@ class GovernanceCoordinator(
         scope.launch(Dispatchers.IO) {
             _isLoadingOlderProposals.value = true
             try {
+                val customRpc = settingsFlow.value.customEthereumRpcUrl
                 val currentMinId = governanceProposalsList.value.minOfOrNull { it.id } ?: 0
-                if (currentMinId <= 1) {
+                if (currentMinId == 1) {
                     _hasMoreProposals.value = false
                     return@launch
                 }
-                val beforeId = currentMinId - 1
-                val newProps = nounsRepository.fetchProposals(limit = 12, status = "All", beforeId = beforeId).getOrNull()
+                val beforeId = if (currentMinId > 1) currentMinId - 1 else null
+                val newProps = nounsRepository.fetchProposals(
+                    limit = 12,
+                    status = "All",
+                    beforeId = beforeId,
+                    customRpcUrl = customRpc
+                ).getOrNull()
                 if (!newProps.isNullOrEmpty()) {
-                    nounsRepository.resolveEnsNames(newProps.map { it.proposer })
+                    nounsRepository.resolveEnsNames(newProps.map { it.proposer }, customRpcUrl = customRpc)
                     val now = System.currentTimeMillis()
                     val newCached = newProps.map { p ->
                         CachedNounsProposal(
@@ -410,7 +462,7 @@ class GovernanceCoordinator(
                     _olderProposals.update { current -> (current + newCached).distinctBy { it.id } }
                     _ensResolvedTrigger.value = now
                     if ((newProps.minOfOrNull { it.id } ?: 0) <= 1) _hasMoreProposals.value = false
-                } else if (beforeId <= 1) {
+                } else if (beforeId != null && beforeId <= 1) {
                     _hasMoreProposals.value = false
                 }
             } catch (_: Exception) {
@@ -425,12 +477,17 @@ class GovernanceCoordinator(
         scope.launch(Dispatchers.IO) {
             _isLoadingOlderCandidates.value = true
             try {
-                val page = nounsRepository.fetchCandidatesPage(limit = 10, pageKey = _candidateNextPageKey.value).getOrNull()
+                val customRpc = settingsFlow.value.customEthereumRpcUrl
+                val page = nounsRepository.fetchCandidatesPage(
+                    limit = 10,
+                    pageKey = _candidateNextPageKey.value,
+                    customRpcUrl = customRpc
+                ).getOrNull()
                 if (page != null) {
                     _candidateNextPageKey.value = page.nextPageKey
                     if (page.nextPageKey == null) _hasMoreCandidates.value = false
                     if (page.candidates.isNotEmpty()) {
-                        nounsRepository.resolveEnsNames(page.candidates.map { it.proposer })
+                        nounsRepository.resolveEnsNames(page.candidates.map { it.proposer }, customRpcUrl = customRpc)
                         val now = System.currentTimeMillis()
                         val newCached = page.candidates.map { c ->
                             CachedNounsCandidate(slug = c.slug, title = c.title, proposer = c.proposer, timestamp = now)
@@ -458,10 +515,15 @@ class GovernanceCoordinator(
                     _hasMoreLilProposals.value = false
                     return@launch
                 }
+                val customRpc = settingsFlow.value.customEthereumRpcUrl
                 val loadedCount = lilGovernanceProposalsList.value.size
-                val newProps = lilNounsRepository.fetchProposals(limit = 12, skip = loadedCount).getOrNull()
+                val newProps = lilNounsRepository.fetchProposals(
+                    limit = 12,
+                    skip = loadedCount,
+                    customRpcUrl = customRpc
+                ).getOrNull()
                 if (!newProps.isNullOrEmpty()) {
-                    nounsRepository.resolveEnsNames(newProps.map { it.proposer })
+                    nounsRepository.resolveEnsNames(newProps.map { it.proposer }, customRpcUrl = customRpc)
                     val now = System.currentTimeMillis()
                     val newCached = newProps.map { p ->
                         CachedNounsProposal(
@@ -503,7 +565,12 @@ class GovernanceCoordinator(
                         if (e.actor.isNotBlank()) addresses.add(e.actor)
                         if (e.counterpart.isNotBlank()) addresses.add(e.counterpart)
                     }
-                    if (addresses.isNotEmpty()) nounsRepository.resolveEnsNames(addresses)
+                    if (addresses.isNotEmpty()) {
+                nounsRepository.resolveEnsNames(
+                    addresses = addresses,
+                    customRpcUrl = settingsFlow.value.customEthereumRpcUrl
+                )
+            }
                     _lilDigestCursor.value = page.nextCursor
                     if (page.nextCursor == null) _hasMoreLilDigest.value = false
                     val newCached = page.events.map { e ->

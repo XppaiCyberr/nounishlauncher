@@ -29,18 +29,22 @@ class DailyWallpaperCoordinator(
     @Volatile
     private var lastSyncedOffset: Int? = null
     @Volatile
+    private var lastSyncedManifestUrl: String? = null
+    @Volatile
     private var lastSyncedTimeMs: Long = 0L
 
     fun sync(forceManifestRefresh: Boolean = false, overrideOffset: Int? = null) {
         val pref = settingsFlow.value
         if (!pref.enableDailyWallpaper) return
 
+        val effectiveUrl = DailyWallpaperRepository.resolveManifestUrl(pref.dailyWallpaperManifestUrl)
         val targetOffset = overrideOffset ?: pref.dailyWallpaperOffset
         val now = System.currentTimeMillis()
 
-        // Deduplicate rapid back-to-back syncs for the exact same offset (e.g. LaunchedEffect + cycle/onResume)
+        // Deduplicate rapid back-to-back syncs for the exact same offset & manifest URL
         if (!forceManifestRefresh &&
             lastSyncedOffset == targetOffset &&
+            lastSyncedManifestUrl == effectiveUrl &&
             _state.value.file != null &&
             (now - lastSyncedTimeMs) < 5_000L
         ) {
@@ -49,16 +53,18 @@ class DailyWallpaperCoordinator(
 
         syncJob?.cancel()
         syncJob = scope.launch(Dispatchers.IO) {
-            val cached = repository.getCachedWallpaperSync(targetOffset)
+            val cached = repository.getCachedWallpaperSync(targetOffset, effectiveUrl)
             if (cached.file != null) {
                 _state.value = cached
             }
             val synced = repository.syncTodayWallpaper(
                 manualOffset = targetOffset,
-                forceManifestRefresh = forceManifestRefresh
+                forceManifestRefresh = forceManifestRefresh,
+                customManifestUrl = effectiveUrl
             )
             _state.value = synced
             lastSyncedOffset = targetOffset
+            lastSyncedManifestUrl = effectiveUrl
             lastSyncedTimeMs = System.currentTimeMillis()
         }
     }
@@ -66,18 +72,21 @@ class DailyWallpaperCoordinator(
     fun cycle() {
         syncJob?.cancel()
         syncJob = scope.launch(Dispatchers.IO) {
+            val effectiveUrl = DailyWallpaperRepository.resolveManifestUrl(settingsFlow.value.dailyWallpaperManifestUrl)
             // Atomically increment in DataStore and use the exact returned offset (no race)
             val nextOffset = settingsStore.incrementDailyWallpaperOffset()
             lastSyncedOffset = nextOffset
+            lastSyncedManifestUrl = effectiveUrl
             lastSyncedTimeMs = System.currentTimeMillis()
 
-            val cached = repository.getCachedWallpaperSync(nextOffset)
+            val cached = repository.getCachedWallpaperSync(nextOffset, effectiveUrl)
             if (cached.file != null) {
                 _state.value = cached
             }
             val synced = repository.syncTodayWallpaper(
                 manualOffset = nextOffset,
-                forceManifestRefresh = true
+                forceManifestRefresh = true,
+                customManifestUrl = effectiveUrl
             )
             _state.value = synced
             lastSyncedTimeMs = System.currentTimeMillis()
@@ -87,21 +96,24 @@ class DailyWallpaperCoordinator(
     fun randomize() {
         syncJob?.cancel()
         syncJob = scope.launch(Dispatchers.IO) {
-            val count = repository.getManifestCount(forceManifestRefresh = true)
+            val effectiveUrl = DailyWallpaperRepository.resolveManifestUrl(settingsFlow.value.dailyWallpaperManifestUrl)
+            val count = repository.getManifestCount(forceManifestRefresh = true, customManifestUrl = effectiveUrl)
             if (count <= 0) return@launch
             val currentOffset = settingsFlow.value.dailyWallpaperOffset
             val randomOffset = repository.computeRandomOffset(count, currentOffset)
             lastSyncedOffset = randomOffset
+            lastSyncedManifestUrl = effectiveUrl
             lastSyncedTimeMs = System.currentTimeMillis()
 
             settingsStore.setDailyWallpaperOffset(randomOffset)
-            val cached = repository.getCachedWallpaperSync(randomOffset)
+            val cached = repository.getCachedWallpaperSync(randomOffset, effectiveUrl)
             if (cached.file != null) {
                 _state.value = cached
             }
             val synced = repository.syncTodayWallpaper(
                 manualOffset = randomOffset,
-                forceManifestRefresh = false
+                forceManifestRefresh = false,
+                customManifestUrl = effectiveUrl
             )
             _state.value = synced
             lastSyncedTimeMs = System.currentTimeMillis()

@@ -61,15 +61,25 @@ class LilNounsRepository {
 
         val RPC_ENDPOINTS = listOf(
             "https://lilnouns-goldsky-rpc.lilnouns.workers.dev/",
-            "https://eth-mainnet.g.alchemy.com/v2/tEAmLPls4-IajaZM2nyTIfG6CqK_uAb0",
-            "https://cloudflare-eth.com",
-            "https://ethereum-rpc.publicnode.com"
+            "https://ethereum-rpc.publicnode.com",
+            "https://eth.llamarpc.com",
+            "https://cloudflare-eth.com"
         )
+
+        fun resolveRpcEndpoints(customRpcUrl: String?): List<String> {
+            val normalized = SettingsStore.normalizeHttpUrl(customRpcUrl)
+            return if (normalized.isEmpty()) {
+                RPC_ENDPOINTS
+            } else {
+                listOf(normalized) + RPC_ENDPOINTS.filterNot { it.equals(normalized, ignoreCase = true) }
+            }
+        }
     }
 
     suspend fun fetchProposals(
         limit: Int = 15,
-        skip: Int = 0
+        skip: Int = 0,
+        customRpcUrl: String? = null
     ): Result<List<NounsProposal>> = withContext(Dispatchers.IO) {
         // 1. Primary: Query Lil Nouns Subgraph on Goldsky
         try {
@@ -147,7 +157,7 @@ class LilNounsRepository {
         } catch (_: Exception) {}
 
         // 2. Fallback: Query Lil Nouns DAO contract on Ethereum RPC
-        for (rpcUrl in RPC_ENDPOINTS) {
+        for (rpcUrl in resolveRpcEndpoints(customRpcUrl)) {
             try {
                 val proposals = fetchProposalsViaRpc(rpcUrl, limit, skip)
                 if (proposals.isNotEmpty()) {

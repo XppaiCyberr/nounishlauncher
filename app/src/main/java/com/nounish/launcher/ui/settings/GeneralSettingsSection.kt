@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -20,6 +21,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,11 +43,13 @@ import java.util.Locale
 fun GeneralSettingsSection(
     settings: LauncherSettings,
     allApps: List<AppItem>,
-    onAction: (SettingsAction) -> Unit
+    onAction: (SettingsAction) -> Unit,
+    focusItemKey: String? = null
 ) {
     val colors = LauncherTheme.colors
     val typography = LauncherTheme.typography
     val context = LocalContext.current
+    val listState = rememberLazyListState()
 
     var showClockFormatDialog by remember { mutableStateOf(false) }
     var showDateFormatDialog by remember { mutableStateOf(false) }
@@ -56,16 +60,28 @@ fun GeneralSettingsSection(
     var showAppPickerForSwipe by remember { mutableStateOf<String?>(null) }
 
     val swipeLeftAppName = remember(settings.swipeLeftPackage, allApps) {
-        allApps.find { it.key == settings.swipeLeftPackage || it.packageName == settings.swipeLeftPackage }?.displayLabel ?: "None"
+        settings.swipeLeftPackage?.let { AppItem.findByStoredId(allApps, it)?.displayLabel } ?: "None"
     }
     val swipeRightAppName = remember(settings.swipeRightPackage, allApps) {
-        allApps.find { it.key == settings.swipeRightPackage || it.packageName == settings.swipeRightPackage }?.displayLabel ?: "None"
+        settings.swipeRightPackage?.let { AppItem.findByStoredId(allApps, it)?.displayLabel } ?: "None"
     }
 
+    var itemCounter = 0
+    var targetScrollIdx = -1
+    fun track(key: String) {
+        if (key == focusItemKey && targetScrollIdx < 0) {
+            targetScrollIdx = itemCounter
+        }
+        itemCounter++
+    }
+    fun trackSpacer() { itemCounter++ }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        track("default_launcher")
         item {
             SettingsActionRow(
                 title = "Set as default launcher",
@@ -74,8 +90,10 @@ fun GeneralSettingsSection(
             )
         }
 
+        trackSpacer()
         item { SettingsSectionHeader(title = "Clock & Date") }
 
+        track("show_clock")
         item {
             SettingsSwitchRow(
                 title = "Show clock",
@@ -91,6 +109,7 @@ fun GeneralSettingsSection(
                 "12h_no_am_pm" -> "12-hour (2:30)"
                 else -> "System default"
             }
+            track("clock_format")
             item {
                 SettingsActionRow(
                     title = "Clock format",
@@ -98,6 +117,7 @@ fun GeneralSettingsSection(
                     onClick = { showClockFormatDialog = true }
                 )
             }
+            track("show_seconds")
             item {
                 SettingsSwitchRow(
                     title = "Show seconds",
@@ -108,6 +128,7 @@ fun GeneralSettingsSection(
             }
         }
 
+        track("show_date")
         item {
             SettingsSwitchRow(
                 title = "Show date",
@@ -122,6 +143,7 @@ fun GeneralSettingsSection(
             } catch (_: Exception) {
                 settings.dateFormatPattern
             }
+            track("date_format")
             item {
                 SettingsActionRow(
                     title = "Date format",
@@ -131,8 +153,10 @@ fun GeneralSettingsSection(
             }
         }
 
+        trackSpacer()
         item { SettingsSectionHeader(title = "Home Screen Details") }
 
+        track("corner_text")
         item {
             SettingsSwitchRow(
                 title = "Corner text",
@@ -143,6 +167,7 @@ fun GeneralSettingsSection(
         }
 
         if (settings.showCornerText) {
+            track("custom_corner_text")
             item {
                 SettingsActionRow(
                     title = "Custom corner text",
@@ -152,6 +177,7 @@ fun GeneralSettingsSection(
             }
         }
 
+        track("passive_note")
         item {
             val noteSubtitle = when {
                 !settings.showHomeScreenNote -> "Disabled"
@@ -167,6 +193,7 @@ fun GeneralSettingsSection(
         }
 
         if (settings.showHomeScreenNote) {
+            track("passive_note_pos")
             item {
                 val posLabel = if (settings.homeScreenNotePosition == "bottom_right") "Bottom right" else "Top right (Default)"
                 SettingsActionRow(
@@ -177,8 +204,10 @@ fun GeneralSettingsSection(
             }
         }
 
+        trackSpacer()
         item { SettingsSectionHeader(title = "Gestures") }
 
+        track("swipe_down")
         item {
             val swipeDownSubtitle = when (settings.swipeDownAction) {
                 "refresh" -> "Refresh market & Nouns data (Default, automatic polling off)"
@@ -194,8 +223,11 @@ fun GeneralSettingsSection(
             )
         }
 
+        val isSwipeLeftGovEnabled = settings.enableGovernanceScreen || settings.enableLilGovernanceScreen
+        track("swipe_left")
         item {
             val swipeLeftSubtitle = when {
+                settings.enableGovernanceScreen && settings.enableLilGovernanceScreen -> "Fullscreen governance (Nouns DAO & Lil Nouns)"
                 settings.enableGovernanceScreen -> "Fullscreen governance (Nouns DAO)"
                 settings.enableLilGovernanceScreen -> "Fullscreen governance (Lil Nouns)"
                 !settings.swipeLeftPackage.isNullOrEmpty() -> "App: $swipeLeftAppName"
@@ -204,12 +236,13 @@ fun GeneralSettingsSection(
             SettingsSwitchRow(
                 title = "Swipe left",
                 subtitle = swipeLeftSubtitle,
-                checked = settings.enableGovernanceScreen,
-                onCheckedChange = { onAction(SettingsAction.ToggleEnableGovernanceScreen(it)) }
+                checked = isSwipeLeftGovEnabled,
+                onCheckedChange = { onAction(SettingsAction.ToggleSwipeLeftGovernance(it)) }
             )
         }
 
-        if (!settings.enableGovernanceScreen && !settings.enableLilGovernanceScreen) {
+        if (!isSwipeLeftGovEnabled) {
+            track("swipe_left_app")
             item {
                 SettingsActionRow(
                     title = "Swipe left app",
@@ -219,6 +252,7 @@ fun GeneralSettingsSection(
             }
         }
 
+        track("swipe_right")
         item {
             SettingsSwitchRow(
                 title = "Swipe right",
@@ -231,6 +265,7 @@ fun GeneralSettingsSection(
         }
 
         if (!settings.enableLilDigestScreen) {
+            track("swipe_right_app")
             item {
                 SettingsActionRow(
                     title = "Swipe right app",
@@ -240,6 +275,7 @@ fun GeneralSettingsSection(
             }
         }
 
+        track("double_tap")
         item {
             SettingsSwitchRow(
                 title = "Double tap to hide / show widgets",
@@ -249,6 +285,7 @@ fun GeneralSettingsSection(
             )
         }
 
+        track("system_nav")
         item {
             SettingsActionRow(
                 title = "System navigation (Gestures / Buttons)",
@@ -257,6 +294,7 @@ fun GeneralSettingsSection(
             )
         }
 
+        track("fullscreen_gesture")
         item {
             SettingsSwitchRow(
                 title = "Full screen gesture mode",
@@ -266,8 +304,10 @@ fun GeneralSettingsSection(
             )
         }
 
+        trackSpacer()
         item { SettingsSectionHeader(title = "App Drawer") }
 
+        track("recent_apps")
         item {
             SettingsSwitchRow(
                 title = "Show recent apps",
@@ -278,6 +318,7 @@ fun GeneralSettingsSection(
         }
 
         if (settings.showRecentApps && settings.recentApps.isNotEmpty()) {
+            track("clear_recent")
             item {
                 SettingsActionRow(
                     title = "Clear recent apps history",
@@ -287,6 +328,17 @@ fun GeneralSettingsSection(
             }
         }
 
+        track("auto_focus_search")
+        item {
+            SettingsSwitchRow(
+                title = "Auto-open keyboard in drawer",
+                subtitle = if (settings.autoFocusSearch) "Focuses search bar and opens keyboard on drawer open" else "Tap search bar manually to open keyboard",
+                checked = settings.autoFocusSearch,
+                onCheckedChange = { onAction(SettingsAction.ToggleAutoFocusSearch(it)) }
+            )
+        }
+
+        track("auto_launch")
         item {
             SettingsSwitchRow(
                 title = "Auto-launch on single match",
@@ -296,6 +348,7 @@ fun GeneralSettingsSection(
             )
         }
 
+        track("search_bar_bottom")
         item {
             SettingsSwitchRow(
                 title = "Search bar at bottom",
@@ -305,6 +358,7 @@ fun GeneralSettingsSection(
             )
         }
 
+        track("alphabet_right")
         item {
             SettingsSwitchRow(
                 title = "Alphabet index on right",
@@ -314,6 +368,7 @@ fun GeneralSettingsSection(
             )
         }
 
+        track("alphabet_animation")
         item {
             SettingsSwitchRow(
                 title = "Alphabet index animation",
@@ -324,6 +379,12 @@ fun GeneralSettingsSection(
         }
 
         item { Spacer(modifier = Modifier.height(24.dp)) }
+    }
+
+    LaunchedEffect(focusItemKey, targetScrollIdx) {
+        if (focusItemKey != null && targetScrollIdx >= 0) {
+            listState.animateScrollToItem(targetScrollIdx)
+        }
     }
 
     if (showClockFormatDialog) {
@@ -561,8 +622,8 @@ fun GeneralSettingsSection(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    if (direction == "left") onAction(SettingsAction.SelectSwipeLeftApp(app.packageName))
-                                    else onAction(SettingsAction.SelectSwipeRightApp(app.packageName))
+                                    if (direction == "left") onAction(SettingsAction.SelectSwipeLeftApp(app.key))
+                                    else onAction(SettingsAction.SelectSwipeRightApp(app.key))
                                     showAppPickerForSwipe = null
                                 }
                                 .padding(vertical = 10.dp)

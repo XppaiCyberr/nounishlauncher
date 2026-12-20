@@ -489,7 +489,7 @@ private fun NounsCandidateList(
                             color = colors.textPrimary,
                             modifier = Modifier.clickable {
                                 try {
-                                    val url = "https://nouns.wtf/candidates/${cand.proposer.lowercase(Locale.US)}-${cand.slug}"
+                                    val url = NounsRepository.buildCandidateUrl(cand.proposer, cand.slug)
                                     val uri = Uri.parse(url)
                                     val intent = Intent(Intent.ACTION_VIEW, uri).apply {
                                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

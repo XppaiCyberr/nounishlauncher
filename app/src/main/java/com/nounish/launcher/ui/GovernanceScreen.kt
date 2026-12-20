@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nounish.launcher.data.NounsCandidateUi
 import com.nounish.launcher.data.NounsProposalUi
+import com.nounish.launcher.data.NounsRepository
 import com.nounish.launcher.ui.governance.GovernanceEmptyState
 import com.nounish.launcher.ui.governance.GovernanceFilterChipRow
 import com.nounish.launcher.ui.governance.GovernanceListEndFooter
@@ -115,25 +116,34 @@ fun GovernanceScreen(
         filterGovernanceProposals(proposals, proposalFilter)
     }
 
+    var lastAutoPagedFilter by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(selectedTab, proposalFilter, proposals.size, filteredProposals.isEmpty(), hasMoreProposals, isLoadingOlderProposals) {
+        if (selectedTab == "proposals" &&
+            proposals.isNotEmpty() &&
+            filteredProposals.isEmpty() &&
+            hasMoreProposals &&
+            !isLoadingOlderProposals &&
+            lastAutoPagedFilter != proposalFilter
+        ) {
+            lastAutoPagedFilter = proposalFilter
+            onLoadOlderProposals()
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
             .launcherGestures(
-                onSwipeRight = onBack,
-                onSwipeLeft = {
-                    if (enableLilGovernance) {
-                        LauncherHaptic.performTick(haptic, hapticFeedbackLevel)
-                        onNavigateToLilGovernance()
-                    }
-                },
                 onSwipeDown = {
                     LauncherHaptic.performStrong(haptic, hapticFeedbackLevel)
                     onRefresh()
                 },
-                onDoubleTap = onDoubleTap,
-                onLongPress = onOpenSettings
+                onDoubleTap = null,
+                onLongPress = onOpenSettings,
+                enableSwipeLeftGesture = false,
+                enableSwipeRightGesture = false
             )
             .padding(horizontal = 20.dp)
     ) {
@@ -267,9 +277,20 @@ fun GovernanceScreen(
             if (selectedTab == "proposals") {
                 if (filteredProposals.isEmpty()) {
                     GovernanceEmptyState(
-                        title = if (proposals.isEmpty()) "Loading on-chain proposals..." else "No proposals match filter '$proposalFilter'",
+                        title = when {
+                            isLoadingOlderProposals -> "Searching older proposals"
+                            proposals.isEmpty() -> "Loading on-chain proposals..."
+                            else -> "No proposals match filter '$proposalFilter'"
+                        },
                         subtitle = "Swipe down to refresh from Ethereum Mainnet",
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        isLoading = isLoadingOlderProposals,
+                        actionLabel = if (proposals.isNotEmpty() && hasMoreProposals && !isLoadingOlderProposals) {
+                            "Load older proposals ->"
+                        } else {
+                            null
+                        },
+                        onAction = onLoadOlderProposals
                     )
                 } else {
                     LazyColumn(
@@ -423,7 +444,7 @@ private fun GovernanceCandidateCard(
                 fontWeight = FontWeight.SemiBold,
                 color = colors.accent,
                 modifier = Modifier.clickable {
-                    openExternalUrl(context, "https://nouns.wtf/candidates/${cand.slug}")
+                    openExternalUrl(context, NounsRepository.buildCandidateUrl(cand.proposer, cand.slug))
                 }
             )
         }

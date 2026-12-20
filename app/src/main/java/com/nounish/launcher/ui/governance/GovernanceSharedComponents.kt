@@ -527,15 +527,43 @@ fun GovernanceProposalCard(
 fun GovernanceEmptyState(
     title: String,
     subtitle: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isLoading: Boolean = false,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
 ) {
     val colors = LauncherTheme.colors
     val typography = LauncherTheme.typography
     Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(text = title, style = typography.drawerItem, color = colors.textSecondary)
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(text = subtitle, style = typography.priceLabel, color = colors.textSecondary.copy(alpha = 0.5f))
+            if (isLoading) {
+                NogglesLoadingIndicator(
+                    label = title,
+                    accentColor = colors.accent,
+                    textColor = colors.textSecondary
+                )
+            } else {
+                Text(text = title, style = typography.drawerItem, color = colors.textSecondary)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(text = subtitle, style = typography.priceLabel, color = colors.textSecondary.copy(alpha = 0.5f))
+                if (actionLabel != null && onAction != null) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = actionLabel,
+                        style = typography.priceLabel,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.accent,
+                        modifier = Modifier
+                            .border(
+                                width = 0.5.dp,
+                                color = colors.accent.copy(alpha = 0.6f),
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            .clickable(onClick = onAction)
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
+            }
         }
     }
 }

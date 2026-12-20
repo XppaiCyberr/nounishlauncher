@@ -104,7 +104,8 @@ class MainViewModel(
         settings.map { it.customAppLabels }.distinctUntilChanged()
     ) { apps, customLabels ->
         apps.map { app ->
-            val custom = customLabels[app.key] ?: customLabels[app.packageName]
+            val custom = customLabels[app.key]
+                ?: if (!app.isWorkProfile) customLabels[app.packageName] else null
             if (custom != null) app.copy(customLabel = custom) else app
         }.sortedWith(AppItem.COMPARATOR)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -240,7 +241,7 @@ class MainViewModel(
                     val newLabels = pref.pinnedAppLabels.toMutableMap()
                     var changed = false
                     appsList.forEach { app ->
-                        if (validPinned.contains(app.key) || validPinned.contains(app.packageName)) {
+                        if (validPinned.any { app.matchesStoredId(it) }) {
                             if (newLabels[app.key] != app.label) {
                                 newLabels[app.key] = app.label
                                 changed = true
@@ -273,15 +274,11 @@ class MainViewModel(
         return defaults.take(4)
     }
 
-    private fun findMatchingApp(apps: List<AppItem>, pinnedId: String): AppItem? {
-        apps.find { it.key == pinnedId }?.let { return it }
-        apps.find { it.packageName == pinnedId }?.let { return it }
-        val cleanPkg = pinnedId.substringBefore("/").substringBefore("#")
-        return apps.find { it.packageName == cleanPkg }
-    }
+    private fun findMatchingApp(apps: List<AppItem>, pinnedId: String): AppItem? =
+        AppItem.findByStoredId(apps, pinnedId)
 
     private fun isAppHidden(app: AppItem, hiddenSet: Set<String>): Boolean =
-        hiddenSet.contains(app.key) || hiddenSet.contains(app.packageName)
+        hiddenSet.any { app.matchesStoredId(it) }
 
     fun onSearchQueryChanged(newQuery: String) {
         savedStateHandle["search_query"] = newQuery
@@ -378,8 +375,7 @@ class MainViewModel(
 
     // App management
     fun pinApp(item: AppItem): Boolean {
-        val alreadyPinned = settings.value.pinnedApps.contains(item.key) ||
-            settings.value.pinnedApps.contains(item.packageName)
+        val alreadyPinned = settings.value.pinnedApps.any { item.matchesStoredId(it) }
         if (!alreadyPinned && settings.value.pinnedApps.size >= 8) return false
         viewModelScope.launch(Dispatchers.IO) { settingsStore.pinApp(item.key, item.label) }
         return true
@@ -388,14 +384,15 @@ class MainViewModel(
     fun unpinApp(item: AppItem) {
         viewModelScope.launch(Dispatchers.IO) {
             settingsStore.unpinApp(item.key)
-            settingsStore.unpinApp(item.packageName)
+            if (!item.isWorkProfile && settings.value.pinnedApps.contains(item.packageName)) {
+                settingsStore.unpinApp(item.packageName)
+            }
         }
     }
 
     fun unpinAppById(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
             settingsStore.unpinApp(id)
-            settingsStore.unpinApp(id.substringBefore("/").substringBefore("#"))
         }
     }
 
@@ -405,10 +402,12 @@ class MainViewModel(
 
     fun toggleHideApp(item: AppItem) {
         viewModelScope.launch(Dispatchers.IO) {
-            val isHidden = isAppHidden(item, settings.value.hiddenApps)
+            val currentHidden = settings.value.hiddenApps
+            val isHidden = isAppHidden(item, currentHidden)
             settingsStore.setAppHidden(item.key, !isHidden)
-            if (item.activityName == null || !item.isWorkProfile) {
-                settingsStore.setAppHidden(item.packageName, !isHidden)
+            // Clean up legacy bare-package entry when unhiding a personal app without ever poisoning sibling/Work profiles
+            if (isHidden && !item.isWorkProfile && currentHidden.contains(item.packageName)) {
+                settingsStore.setAppHidden(item.packageName, false)
             }
         }
     }
@@ -416,15 +415,14 @@ class MainViewModel(
     fun unhideAppById(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
             settingsStore.setAppHidden(id, false)
-            settingsStore.setAppHidden(id.substringBefore("/").substringBefore("#"), false)
         }
     }
 
     fun setAppCustomLabel(item: AppItem, customLabel: String?) {
         viewModelScope.launch(Dispatchers.IO) {
             settingsStore.setAppCustomLabel(item.key, customLabel)
-            if (item.activityName == null || !item.isWorkProfile) {
-                settingsStore.setAppCustomLabel(item.packageName, customLabel)
+            if (!item.isWorkProfile && settings.value.customAppLabels.containsKey(item.packageName)) {
+                settingsStore.setAppCustomLabel(item.packageName, null)
             }
         }
     }
@@ -477,6 +475,17 @@ class MainViewModel(
     fun setTopRightCard(card: String) = launchIo { settingsStore.setTopRightCard(card) }
     fun setNounsAuctionPosition(position: String) = launchIo { settingsStore.setNounsAuctionPosition(position) }
     fun setFullScreenGestureMode(enable: Boolean) = launchIo { settingsStore.setFullScreenGestureMode(enable) }
+    fun setAutoFocusSearch(enable: Boolean) = launchIo { settingsStore.setAutoFocusSearch(enable) }
+    fun setCustomEthereumRpcUrl(url: String) = launchIo {
+        settingsStore.setCustomEthereumRpcUrl(url)
+        governanceCoordinator.fetchAllActive()
+    }
+    fun setDailyWallpaperManifestUrl(url: String) = launchIo {
+        settingsStore.setDailyWallpaperManifestUrl(url)
+        if (settings.value.enableDailyWallpaper) {
+            wallpaperCoordinator.sync(forceManifestRefresh = true)
+        }
+    }
 
     fun setSwipeDownAction(action: String) = launchIo {
         settingsStore.setSwipeDownAction(action)
@@ -582,6 +591,16 @@ class MainViewModel(
         if (enable) governanceCoordinator.fetchLilDigest()
     }
 
+    fun setSwipeLeftGovernance(enable: Boolean) = launchIo {
+        if (enable) {
+            settingsStore.setEnableGovernanceScreen(true)
+            governanceCoordinator.fetchAllActive()
+        } else {
+            settingsStore.setEnableGovernanceScreen(false)
+            settingsStore.setEnableLilGovernanceScreen(false)
+        }
+    }
+
     fun handleSettingsAction(action: SettingsAction) {
         when (action) {
             is SettingsAction.ToggleShowClock -> setShowClock(action.enabled)
@@ -604,6 +623,8 @@ class MainViewModel(
             is SettingsAction.ToggleIndexOnRight -> setAlphabetIndexOnRight(action.onRight)
             is SettingsAction.ToggleIndexAnimation -> setIndexAnimationEnabled(action.enabled)
             is SettingsAction.ToggleSearchBarAtBottom -> setSearchBarAtBottom(action.atBottom)
+            is SettingsAction.ToggleAutoFocusSearch -> setAutoFocusSearch(action.enabled)
+            is SettingsAction.ToggleSwipeLeftGovernance -> setSwipeLeftGovernance(action.enabled)
             is SettingsAction.ToggleCryptoEnabled -> setCryptoPriceEnabled(action.enabled)
             is SettingsAction.ToggleShowHomeCrypto -> setShowHomeCrypto(action.enabled)
             is SettingsAction.ToggleShowDrawerUsdRate -> setShowDrawerUsdRate(action.enabled)
@@ -624,6 +645,7 @@ class MainViewModel(
             is SettingsAction.UpdateNounsDisplayMode -> setNounsDisplayMode(action.mode)
             is SettingsAction.UpdateNounsMaxDisplayCount -> setNounsMaxDisplayCount(action.count)
             is SettingsAction.UpdateNounsStatusFilter -> setNounsStatusFilter(action.filter)
+            is SettingsAction.UpdateCustomEthereumRpcUrl -> setCustomEthereumRpcUrl(action.url)
             is SettingsAction.ToggleMarketCarouselAutoRotate -> setMarketCarouselAutoRotate(action.enabled)
             is SettingsAction.UpdateMarketCarouselInterval -> setMarketCarouselInterval(action.seconds)
             is SettingsAction.UpdateMarketCarouselTransition -> setMarketCarouselTransition(action.transition)
@@ -633,6 +655,7 @@ class MainViewModel(
             is SettingsAction.ToggleLightTheme -> setLightTheme(action.enabled)
             is SettingsAction.ToggleShowWallpaper -> setShowWallpaper(action.enabled)
             is SettingsAction.ToggleEnableDailyWallpaper -> setEnableDailyWallpaper(action.enabled)
+            is SettingsAction.UpdateDailyWallpaperManifestUrl -> setDailyWallpaperManifestUrl(action.url)
             SettingsAction.CycleDailyWallpaper -> cycleDailyWallpaper()
             SettingsAction.RandomizeDailyWallpaper -> randomizeDailyWallpaper()
             is SettingsAction.UpdateDailyWallpaperScaleMode -> setDailyWallpaperScaleMode(action.mode)

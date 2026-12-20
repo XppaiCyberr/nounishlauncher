@@ -1,12 +1,17 @@
 package com.nounish.launcher.ui
 
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import kotlin.math.abs
 
 @Composable
@@ -15,11 +20,13 @@ fun Modifier.launcherGestures(
     onSwipeDown: () -> Unit = {},
     onSwipeLeft: () -> Unit = {},
     onSwipeRight: () -> Unit = {},
-    onDoubleTap: () -> Unit = {},
+    onDoubleTap: (() -> Unit)? = null,
     onLongPress: () -> Unit = {},
     onTap: () -> Unit = {},
     onPullDownDelta: ((Float) -> Unit)? = null,
-    onPullDownRelease: (() -> Unit)? = null
+    onPullDownRelease: (() -> Unit)? = null,
+    enableSwipeLeftGesture: Boolean = true,
+    enableSwipeRightGesture: Boolean = true
 ): Modifier {
     val currentOnSwipeUp by rememberUpdatedState(onSwipeUp)
     val currentOnSwipeDown by rememberUpdatedState(onSwipeDown)
@@ -32,56 +39,80 @@ fun Modifier.launcherGestures(
     val currentOnPullDownRelease by rememberUpdatedState(onPullDownRelease)
 
     return this
-        .pointerInput(Unit) {
+        .pointerInput(onDoubleTap != null) {
             detectTapGestures(
                 onTap = { currentOnTap() },
-                onDoubleTap = { currentOnDoubleTap() },
+                onDoubleTap = if (onDoubleTap != null) {
+                    { currentOnDoubleTap?.invoke() }
+                } else {
+                    null
+                },
                 onLongPress = { currentOnLongPress() }
             )
         }
         .pointerInput(Unit) {
-            var totalX = 0f
             var totalY = 0f
             val swipeThreshold = 80f
 
-            detectDragGestures(
+            detectVerticalDragGestures(
                 onDragStart = {
-                    totalX = 0f
                     totalY = 0f
                 },
                 onDragEnd = {
-                    val absX = abs(totalX)
-                    val absY = abs(totalY)
                     currentOnPullDownRelease?.invoke()
-
-                    if (absY > absX && absY > swipeThreshold) {
-                        if (totalY < -swipeThreshold) {
-                            currentOnSwipeUp()
-                        } else if (totalY > swipeThreshold) {
-                            currentOnSwipeDown()
-                        }
-                    } else if (absX > absY && absX > swipeThreshold) {
-                        if (totalX < -swipeThreshold) {
-                            currentOnSwipeLeft()
-                        } else if (totalX > swipeThreshold) {
-                            currentOnSwipeRight()
-                        }
+                    if (totalY < -swipeThreshold) {
+                        currentOnSwipeUp()
+                    } else if (totalY > swipeThreshold) {
+                        currentOnSwipeDown()
                     }
                 },
                 onDragCancel = {
                     currentOnPullDownRelease?.invoke()
                 },
-                onDrag = { change, dragAmount ->
+                onVerticalDrag = { change, dragAmount ->
                     change.consume()
-                    totalX += dragAmount.x
-                    totalY += dragAmount.y
-
-                    if (totalY > 0f && abs(totalY) > abs(totalX)) {
+                    totalY += dragAmount
+                    if (totalY > 0f) {
                         currentOnPullDownDelta?.invoke(totalY)
-                    } else if (totalY <= 0f) {
+                    } else {
                         currentOnPullDownDelta?.invoke(0f)
                     }
                 }
             )
         }
+        .then(
+            if (enableSwipeLeftGesture || enableSwipeRightGesture) {
+                Modifier.pointerInput(enableSwipeLeftGesture, enableSwipeRightGesture) {
+                    val swipeThreshold = 80f
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var totalX = 0f
+                        val dragChange = awaitHorizontalTouchSlopOrCancellation(down.id) { change, overSlop ->
+                            val wantsDirection = (overSlop < 0f && enableSwipeLeftGesture) ||
+                                (overSlop > 0f && enableSwipeRightGesture)
+                            if (wantsDirection) {
+                                totalX = overSlop
+                                change.consume()
+                            }
+                        }
+                        if (dragChange != null) {
+                            val finished = horizontalDrag(dragChange.id) { change ->
+                                val dx = change.positionChange().x
+                                totalX += dx
+                                change.consume()
+                            }
+                            if (finished && abs(totalX) > swipeThreshold) {
+                                if (totalX < -swipeThreshold && enableSwipeLeftGesture) {
+                                    currentOnSwipeLeft()
+                                } else if (totalX > swipeThreshold && enableSwipeRightGesture) {
+                                    currentOnSwipeRight()
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Modifier
+            }
+        )
 }

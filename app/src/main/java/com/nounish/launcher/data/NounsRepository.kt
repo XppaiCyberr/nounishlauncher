@@ -113,9 +113,10 @@ class NounsRepository {
     suspend fun fetchProposals(
         limit: Int = 10,
         status: String = "All",
-        beforeId: Int? = null
+        beforeId: Int? = null,
+        customRpcUrl: String? = null
     ): Result<List<NounsProposal>> = withContext(Dispatchers.IO) {
-        val targetLimit = limit.coerceIn(1, 20)
+        val targetLimit = limit.coerceIn(1, 25)
         val isAllStatus = status.equals("All", ignoreCase = true)
         val batchWindow = if (isAllStatus) targetLimit else (targetLimit * 3).coerceIn(12, 30)
 
@@ -123,7 +124,8 @@ class NounsRepository {
             return@withContext Result.success(emptyList())
         }
 
-        for (rpcUrl in RPC_ENDPOINTS) {
+        val endpoints = resolveRpcEndpoints(customRpcUrl)
+        for (rpcUrl in endpoints) {
             try {
                 val startId: Int
                 if (beforeId != null) {
@@ -243,9 +245,18 @@ class NounsRepository {
                         })
                     }
 
-                    // Try current RPC first, fallback to Alchemy if eth_getLogs is restricted on public node
-                    val logsRespStr = postJsonRpc(rpcUrl, logsBatch.toString())
-                        ?: if (rpcUrl != RPC_ENDPOINTS.first()) postJsonRpc(RPC_ENDPOINTS.first(), logsBatch.toString()) else null
+                    // Try current RPC first, fallback to remaining endpoints if eth_getLogs is restricted
+                    var logsRespStr = postJsonRpc(rpcUrl, logsBatch.toString())
+                    if (logsRespStr.isNullOrBlank() || !logsRespStr.trim().startsWith("[")) {
+                        for (fallbackRpc in endpoints) {
+                            if (fallbackRpc == rpcUrl) continue
+                            val alt = postJsonRpc(fallbackRpc, logsBatch.toString())
+                            if (!alt.isNullOrBlank() && alt.trim().startsWith("[")) {
+                                logsRespStr = alt
+                                break
+                            }
+                        }
+                    }
 
                     if (logsRespStr != null && logsRespStr.trim().startsWith("[")) {
                         try {
@@ -295,8 +306,11 @@ class NounsRepository {
         Result.failure(RuntimeException("Failed to fetch Nouns proposals from Ethereum RPC endpoints"))
     }
 
-    suspend fun fetchCandidates(limit: Int = 10): Result<List<NounsCandidate>> = withContext(Dispatchers.IO) {
-        val page = fetchCandidatesPageViaRpc(limit, null)
+    suspend fun fetchCandidates(
+        limit: Int = 10,
+        customRpcUrl: String? = null
+    ): Result<List<NounsCandidate>> = withContext(Dispatchers.IO) {
+        val page = fetchCandidatesPageViaRpc(limit, null, customRpcUrl)
         if (page.candidates.isNotEmpty()) {
             Result.success(page.candidates)
         } else {
@@ -304,9 +318,13 @@ class NounsRepository {
         }
     }
 
-    suspend fun fetchCandidatesPage(limit: Int = 10, pageKey: String? = null): Result<CandidatesPage> = withContext(Dispatchers.IO) {
+    suspend fun fetchCandidatesPage(
+        limit: Int = 10,
+        pageKey: String? = null,
+        customRpcUrl: String? = null
+    ): Result<CandidatesPage> = withContext(Dispatchers.IO) {
         try {
-            val page = fetchCandidatesPageViaRpc(limit, pageKey)
+            val page = fetchCandidatesPageViaRpc(limit, pageKey, customRpcUrl)
             Result.success(page)
         } catch (e: Exception) {
             Result.failure(e)
@@ -316,17 +334,37 @@ class NounsRepository {
     private fun postJsonRpc(rpcUrl: String, payloadJson: String, timeoutMs: Int = 7_000): String? =
         SimpleHttpClient.postJson(rpcUrl, payloadJson, connectTimeoutMs = timeoutMs, readTimeoutMs = timeoutMs)
 
-    private fun fetchCandidatesPageViaRpc(limit: Int, pageKey: String? = null): CandidatesPage {
-        val rpcUrl = "https://eth-mainnet.g.alchemy.com/v2/K0Oex8ponc-8nl61tthZj"
-        val candidateContract = "0xf790A5f59678dd733fb3De93493A91f472ca1365"
-        val candidateCreatedTopic = "0x092e72bcc568a2ad800b1d7bbd7cc3f305e4a7b596092c69d10da00e38d705e6"
+    private fun fetchCandidatesPageViaRpc(
+        limit: Int,
+        pageKey: String? = null,
+        customRpcUrl: String? = null
+    ): CandidatesPage {
+        val endpoints = resolveRpcEndpoints(customRpcUrl)
+        val alchemyEndpoint = endpoints.firstOrNull { it.contains("alchemy.com", ignoreCase = true) }
 
+        if (alchemyEndpoint != null && (pageKey == null || !pageKey.startsWith("block:"))) {
+            val alchemyPage = fetchCandidatesViaAlchemy(alchemyEndpoint, limit, pageKey)
+            if (alchemyPage != null) return alchemyPage
+        }
+
+        val startToBlock = pageKey
+            ?.takeIf { it.startsWith("block:") }
+            ?.removePrefix("block:")
+            ?.toLongOrNull()
+        return fetchCandidatesViaLogs(endpoints, limit, startToBlock)
+    }
+
+    private fun fetchCandidatesViaAlchemy(
+        rpcUrl: String,
+        limit: Int,
+        pageKey: String?
+    ): CandidatesPage? {
         val transferPayload = JSONObject().apply {
             put("jsonrpc", "2.0")
             put("id", 1)
             put("method", "alchemy_getAssetTransfers")
             val paramsObj = JSONObject().apply {
-                put("toAddress", candidateContract)
+                put("toAddress", CANDIDATE_CONTRACT)
                 put("category", org.json.JSONArray(listOf("external")))
                 put("excludeZeroValue", false)
                 put("maxCount", "0x" + Integer.toHexString(limit * 2))
@@ -338,11 +376,9 @@ class NounsRepository {
             put("params", org.json.JSONArray(listOf(paramsObj)))
         }
 
-        val transfersJson = postJsonRpc(rpcUrl, transferPayload.toString(), timeoutMs = 7_000)
-            ?: return CandidatesPage(emptyList(), null)
-
+        val transfersJson = postJsonRpc(rpcUrl, transferPayload.toString(), timeoutMs = 7_000) ?: return null
         val transfersRoot = JSONObject(transfersJson)
-        val resultObj = transfersRoot.optJSONObject("result") ?: return CandidatesPage(emptyList(), null)
+        val resultObj = transfersRoot.optJSONObject("result") ?: return null
         val nextPageKey = resultObj.optString("pageKey", "").trim().takeIf { it.isNotEmpty() }
         val transfersArr = resultObj.optJSONArray("transfers") ?: return CandidatesPage(emptyList(), nextPageKey)
 
@@ -355,18 +391,15 @@ class NounsRepository {
 
         val batchArr = org.json.JSONArray()
         hashes.forEachIndexed { idx, h ->
-            val callObj = JSONObject().apply {
+            batchArr.put(JSONObject().apply {
                 put("jsonrpc", "2.0")
                 put("id", idx + 1)
                 put("method", "eth_getTransactionReceipt")
                 put("params", org.json.JSONArray(listOf(h)))
-            }
-            batchArr.put(callObj)
+            })
         }
 
-        val batchJson = postJsonRpc(rpcUrl, batchArr.toString(), timeoutMs = 8_000)
-            ?: return CandidatesPage(emptyList(), nextPageKey)
-
+        val batchJson = postJsonRpc(rpcUrl, batchArr.toString(), timeoutMs = 8_000) ?: return null
         val receiptsArr = org.json.JSONArray(batchJson)
         val candidates = mutableListOf<NounsCandidate>()
         val seenSlugs = mutableSetOf<String>()
@@ -376,67 +409,165 @@ class NounsRepository {
             val rObj = receiptsArr.getJSONObject(i)
             val receipt = rObj.optJSONObject("result") ?: continue
             val logs = receipt.optJSONArray("logs") ?: continue
-
             for (j in 0 until logs.length()) {
-                val log = logs.getJSONObject(j)
-                val topics = log.optJSONArray("topics") ?: continue
-                if (topics.length() < 2) continue
-                val t0 = topics.optString(0)
-                if (t0.equals(candidateCreatedTopic, ignoreCase = true)) {
-                    val t1 = topics.optString(1)
-                    val proposer = if (t1.length >= 26) "0x" + t1.substring(26).lowercase() else t1
-                    val hexData = log.optString("data").removePrefix("0x")
-                    if (hexData.length < 384) continue
+                val cand = decodeCandidateFromLog(logs.getJSONObject(j), seenSlugs, now) ?: continue
+                candidates.add(cand)
+                if (candidates.size >= limit) return CandidatesPage(candidates, nextPageKey)
+            }
+        }
+        return CandidatesPage(candidates, nextPageKey)
+    }
 
-                    try {
-                        val raw = hexStringToByteArray(hexData)
-                        val descOffset = readBigInt(raw, 128, 32)
-                        val slugOffset = readBigInt(raw, 160, 32)
+    /**
+     * Standard Ethereum JSON-RPC candidate scanner using `eth_getLogs`, avoiding vendor lock-in.
+     */
+    private fun fetchCandidatesViaLogs(
+        endpoints: List<String>,
+        limit: Int,
+        startToBlock: Long?
+    ): CandidatesPage {
+        val blockPayload = JSONObject().apply {
+            put("jsonrpc", "2.0")
+            put("id", 1)
+            put("method", "eth_blockNumber")
+            put("params", org.json.JSONArray())
+        }.toString()
 
-                        if (slugOffset + 32 <= raw.size) {
-                            val slugLen = readBigInt(raw, slugOffset, 32)
-                            val slugStart = slugOffset + 32
-                            if (slugStart + slugLen <= raw.size && slugLen > 0) {
-                                val slug = String(raw, slugStart, slugLen, Charsets.UTF_8).trim()
-                                if (slug.isNotBlank() && !seenSlugs.contains(slug)) {
-                                    seenSlugs.add(slug)
-
-                                    var desc = ""
-                                    if (descOffset + 32 <= raw.size) {
-                                        val descLen = readBigInt(raw, descOffset, 32)
-                                        val descStart = descOffset + 32
-                                        if (descStart + descLen <= raw.size && descLen > 0) {
-                                            desc = String(raw, descStart, descLen, Charsets.UTF_8)
-                                        }
-                                    }
-
-                                    var title = slug
-                                    for (line in desc.lines()) {
-                                        val trimmed = line.trim().trimStart('#').trim()
-                                        if (trimmed.isNotBlank()) {
-                                            title = trimmed
-                                            break
-                                        }
-                                    }
-
-                                    candidates.add(
-                                        NounsCandidate(
-                                            slug = slug,
-                                            title = title,
-                                            proposer = proposer,
-                                            timestamp = now
-                                        )
-                                    )
-                                    if (candidates.size >= limit) return CandidatesPage(candidates, nextPageKey)
-                                }
-                            }
-                        }
-                    } catch (_: Exception) {}
+        var curTo = startToBlock ?: -1L
+        var activeRpcIdx = 0
+        if (curTo < 0L) {
+            for (idx in endpoints.indices) {
+                val resp = postJsonRpc(endpoints[idx], blockPayload, timeoutMs = 5_000) ?: continue
+                val hex = runCatching { JSONObject(resp).optString("result", "") }.getOrNull().orEmpty()
+                val num = hex.removePrefix("0x").trim().toLongOrNull(16)
+                if (num != null && num > 0L) {
+                    curTo = num
+                    activeRpcIdx = idx
+                    break
                 }
             }
         }
+        if (curTo <= 0L) return CandidatesPage(emptyList(), null)
 
-        return CandidatesPage(candidates, nextPageKey)
+        val candidates = mutableListOf<NounsCandidate>()
+        val seenSlugs = mutableSetOf<String>()
+        val now = System.currentTimeMillis()
+        var chunkSize = 50_000L
+        var chunksScanned = 0
+
+        while (curTo > 0L && chunksScanned < 8 && candidates.size < limit) {
+            val curFrom = (curTo - chunkSize + 1L).coerceAtLeast(1L)
+            val logsPayload = JSONObject().apply {
+                put("jsonrpc", "2.0")
+                put("id", 1)
+                put("method", "eth_getLogs")
+                val filterObj = JSONObject().apply {
+                    put("address", CANDIDATE_CONTRACT)
+                    put("fromBlock", "0x" + curFrom.toString(16))
+                    put("toBlock", "0x" + curTo.toString(16))
+                    put("topics", org.json.JSONArray(listOf(CANDIDATE_CREATED_TOPIC)))
+                }
+                put("params", org.json.JSONArray(listOf(filterObj)))
+            }.toString()
+
+            var logsArr: org.json.JSONArray? = null
+            var rangeRejected = false
+            for (attempt in endpoints.indices) {
+                val rpc = endpoints[(activeRpcIdx + attempt) % endpoints.size]
+                val respStr = postJsonRpc(rpc, logsPayload, timeoutMs = 7_000) ?: continue
+                val root = runCatching { JSONObject(respStr) }.getOrNull() ?: continue
+                val result = root.optJSONArray("result")
+                if (result != null) {
+                    logsArr = result
+                    activeRpcIdx = (activeRpcIdx + attempt) % endpoints.size
+                    break
+                }
+                val errMsg = root.optJSONObject("error")?.optString("message", "").orEmpty().lowercase(Locale.US)
+                if ("range" in errMsg || "exceed" in errMsg || "limit" in errMsg || "10000" in errMsg) {
+                    rangeRejected = true
+                }
+            }
+
+            if (logsArr == null && rangeRejected && chunkSize > 2_000L) {
+                chunkSize = (chunkSize / 5L).coerceAtLeast(2_000L)
+                continue
+            }
+            if (logsArr == null) {
+                activeRpcIdx = (activeRpcIdx + 1) % endpoints.size
+                curTo = curFrom - 1L
+                chunksScanned++
+                continue
+            }
+
+            for (i in logsArr.length() - 1 downTo 0) {
+                val cand = decodeCandidateFromLog(logsArr.optJSONObject(i) ?: continue, seenSlugs, now) ?: continue
+                candidates.add(cand)
+                if (candidates.size >= limit) {
+                    val nextKey = if (curFrom > 1L) "block:${curFrom - 1L}" else null
+                    return CandidatesPage(candidates, nextKey)
+                }
+            }
+
+            curTo = curFrom - 1L
+            chunksScanned++
+        }
+
+        val nextKey = if (curTo > 0L) "block:$curTo" else null
+        return CandidatesPage(candidates, nextKey)
+    }
+
+    private fun decodeCandidateFromLog(
+        log: JSONObject,
+        seenSlugs: MutableSet<String>,
+        now: Long
+    ): NounsCandidate? {
+        val topics = log.optJSONArray("topics") ?: return null
+        if (topics.length() < 2) return null
+        val t0 = topics.optString(0)
+        if (!t0.equals(CANDIDATE_CREATED_TOPIC, ignoreCase = true)) return null
+        val t1 = topics.optString(1)
+        val proposer = if (t1.length >= 26) "0x" + t1.substring(26).lowercase(Locale.US) else t1.lowercase(Locale.US)
+        val hexData = log.optString("data").removePrefix("0x")
+        if (hexData.length < 384) return null
+
+        return try {
+            val raw = hexStringToByteArray(hexData)
+            val descOffset = readBigInt(raw, 128, 32)
+            val slugOffset = readBigInt(raw, 160, 32)
+            if (slugOffset + 32 > raw.size) return null
+            val slugLen = readBigInt(raw, slugOffset, 32)
+            val slugStart = slugOffset + 32
+            if (slugStart + slugLen > raw.size || slugLen <= 0) return null
+            val slug = String(raw, slugStart, slugLen, Charsets.UTF_8).trim()
+            if (slug.isBlank() || !seenSlugs.add(slug)) return null
+
+            var desc = ""
+            if (descOffset + 32 <= raw.size) {
+                val descLen = readBigInt(raw, descOffset, 32)
+                val descStart = descOffset + 32
+                if (descStart + descLen <= raw.size && descLen > 0) {
+                    desc = String(raw, descStart, descLen, Charsets.UTF_8)
+                }
+            }
+
+            var title = slug
+            for (line in desc.lines()) {
+                val trimmed = line.trim().trimStart('#').trim()
+                if (trimmed.isNotBlank()) {
+                    title = trimmed
+                    break
+                }
+            }
+
+            NounsCandidate(
+                slug = slug,
+                title = title,
+                proposer = proposer,
+                timestamp = now
+            )
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun hexStringToByteArray(hex: String): ByteArray {
@@ -459,7 +590,7 @@ class NounsRepository {
         return result
     }
 
-    suspend fun fetchCurrentAuction(): Result<NounsAuction> = withContext(Dispatchers.IO) {
+    suspend fun fetchCurrentAuction(customRpcUrl: String? = null): Result<NounsAuction> = withContext(Dispatchers.IO) {
         val payloadStr = JSONObject().apply {
             put("jsonrpc", "2.0")
             put("id", 1)
@@ -471,7 +602,7 @@ class NounsRepository {
             put("params", org.json.JSONArray(listOf(paramsObj, "latest")))
         }.toString()
 
-        for (rpcUrl in RPC_ENDPOINTS) {
+        for (rpcUrl in resolveRpcEndpoints(customRpcUrl)) {
             try {
                 val respJson = postJsonRpc(rpcUrl, payloadStr, timeoutMs = 6_000) ?: continue
                 val root = JSONObject(respJson)
@@ -490,7 +621,10 @@ class NounsRepository {
         Result.failure(RuntimeException("Failed to fetch Nouns auction from all RPC endpoints"))
     }
 
-    suspend fun resolveEnsNames(addresses: List<String>): Map<String, String> = withContext(Dispatchers.IO) {
+    suspend fun resolveEnsNames(
+        addresses: List<String>,
+        customRpcUrl: String? = null
+    ): Map<String, String> = withContext(Dispatchers.IO) {
         val result = mutableMapOf<String, String>()
         val cleanAddresses = addresses.map { it.lowercase(Locale.US).trim() }.filter { it.isNotBlank() }.distinct()
         if (cleanAddresses.isEmpty()) return@withContext result
@@ -534,7 +668,7 @@ class NounsRepository {
             put("params", org.json.JSONArray(listOf(callObj, "latest")))
         }.toString()
 
-        for (rpcUrl in RPC_ENDPOINTS) {
+        for (rpcUrl in resolveRpcEndpoints(customRpcUrl)) {
             val respStr = postJsonRpc(rpcUrl, payload, timeoutMs = 5_000) ?: continue
             try {
                 val root = JSONObject(respStr)
@@ -572,6 +706,7 @@ class NounsRepository {
         const val PROPOSAL_STATE_SELECTOR = "0x3e4f49e6"
         const val AUCTION_METHOD_DATA = "0x7d9f6db5"
         const val PROPOSAL_CREATED_TOPIC = "0x7d84a6263ae0d98d3329bd7b46bb4e8d6f98cd35a7adb45c274c8b7fd5ebd5e0"
+        const val CANDIDATE_CREATED_TOPIC = "0x092e72bcc568a2ad800b1d7bbd7cc3f305e4a7b596092c69d10da00e38d705e6"
         const val ENS_GET_NAMES_SELECTOR = "0xcbf8b66c"
 
         val STATE_LABELS = mapOf(
@@ -589,10 +724,33 @@ class NounsRepository {
         )
 
         val RPC_ENDPOINTS = listOf(
-            "https://eth-mainnet.g.alchemy.com/v2/K0Oex8ponc-8nl61tthZj",
-            "https://ethereum.publicnode.com",
-            "https://cloudflare-eth.com"
+            "https://ethereum-rpc.publicnode.com",
+            "https://eth.llamarpc.com",
+            "https://cloudflare-eth.com",
+            "https://1rpc.io/eth"
         )
+
+        /**
+         * Prepends the user's configured RPC URL (if valid) before public fallback endpoints.
+         */
+        fun resolveRpcEndpoints(customRpcUrl: String?): List<String> {
+            val normalized = SettingsStore.normalizeHttpUrl(customRpcUrl)
+            return if (normalized.isEmpty()) {
+                RPC_ENDPOINTS
+            } else {
+                listOf(normalized) + RPC_ENDPOINTS.filterNot { it.equals(normalized, ignoreCase = true) }
+            }
+        }
+
+        fun buildCandidateUrl(proposer: String, slug: String): String {
+            val cleanSlug = slug.trim()
+            val cleanProposer = proposer.trim().lowercase(Locale.US)
+            return if (cleanProposer.startsWith("0x") && cleanProposer.length == 42) {
+                "https://nouns.wtf/candidates/$cleanProposer-$cleanSlug"
+            } else {
+                "https://nouns.wtf/candidates/$cleanSlug"
+            }
+        }
 
         private val proposalTitleCache = java.util.concurrent.ConcurrentHashMap<Int, String>()
         private val ensCache = java.util.concurrent.ConcurrentHashMap<String, String>()

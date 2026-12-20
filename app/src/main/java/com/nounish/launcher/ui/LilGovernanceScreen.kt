@@ -90,19 +90,33 @@ fun LilGovernanceScreen(
         filterGovernanceProposals(proposals, proposalFilter)
     }
 
+    var lastAutoPagedFilter by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(proposalFilter, proposals.size, filteredProposals.isEmpty(), hasMoreProposals, isLoadingOlderProposals) {
+        if (proposals.isNotEmpty() &&
+            filteredProposals.isEmpty() &&
+            hasMoreProposals &&
+            !isLoadingOlderProposals &&
+            lastAutoPagedFilter != proposalFilter
+        ) {
+            lastAutoPagedFilter = proposalFilter
+            onLoadOlderProposals()
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
             .launcherGestures(
-                onSwipeRight = onBack,
                 onSwipeDown = {
                     LauncherHaptic.performStrong(haptic, hapticFeedbackLevel)
                     onRefresh()
                 },
-                onDoubleTap = onDoubleTap,
-                onLongPress = onOpenSettings
+                onDoubleTap = null,
+                onLongPress = onOpenSettings,
+                enableSwipeLeftGesture = false,
+                enableSwipeRightGesture = false
             )
             .padding(horizontal = 20.dp)
     ) {
@@ -214,9 +228,20 @@ fun LilGovernanceScreen(
 
             if (filteredProposals.isEmpty()) {
                 GovernanceEmptyState(
-                    title = if (proposals.isEmpty()) "No Lil Nouns proposals loaded" else "No proposals match \"$proposalFilter\"",
+                    title = when {
+                        isLoadingOlderProposals -> "Searching older proposals"
+                        proposals.isEmpty() -> "No Lil Nouns proposals loaded"
+                        else -> "No proposals match \"$proposalFilter\""
+                    },
                     subtitle = "Swipe down to refresh from Lil Nouns Subgraph",
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    isLoading = isLoadingOlderProposals,
+                    actionLabel = if (proposals.isNotEmpty() && hasMoreProposals && !isLoadingOlderProposals) {
+                        "Load older proposals ->"
+                    } else {
+                        null
+                    },
+                    onAction = onLoadOlderProposals
                 )
             } else {
                 LazyColumn(

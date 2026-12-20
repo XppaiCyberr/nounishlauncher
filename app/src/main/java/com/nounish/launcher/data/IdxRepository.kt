@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.text.NumberFormat
+import java.time.OffsetDateTime
 import java.util.Locale
 
 data class IdxQuote(
@@ -115,13 +116,13 @@ class IdxRepository {
         }
 
         val array = root.getJSONArray("data")
-        val now = System.currentTimeMillis()
+        val ts = parseGeneratedAtMillis(root)
         val list = mutableListOf<IdxQuote>()
 
         val limit = minOf(array.length(), 6)
         for (i in 0 until limit) {
             val item = array.getJSONObject(i)
-            list.add(parseQuote(item, now))
+            list.add(parseQuote(item, ts))
         }
 
         Result.success(list)
@@ -138,13 +139,13 @@ class IdxRepository {
             val root = JSONObject(jsonString)
             if (!root.optBoolean("ok", false)) return emptyMap()
             val data = root.getJSONObject("data")
-            val now = System.currentTimeMillis()
+            val ts = parseGeneratedAtMillis(root)
             val map = mutableMapOf<String, IdxQuote>()
             val keys = data.keys()
             while (keys.hasNext()) {
                 val key = keys.next()
                 val item = data.getJSONObject(key)
-                map[key.uppercase(Locale.US)] = parseQuote(item, now)
+                map[key.uppercase(Locale.US)] = parseQuote(item, ts)
             }
             map
         } catch (_: Exception) {
@@ -158,7 +159,7 @@ class IdxRepository {
             val root = JSONObject(jsonString)
             if (!root.optBoolean("ok", false)) return emptyMap()
             val data = root.getJSONObject("data")
-            val now = System.currentTimeMillis()
+            val ts = parseGeneratedAtMillis(root)
             val map = mutableMapOf<String, IdxQuote>()
             val keys = data.keys()
             while (keys.hasNext()) {
@@ -174,7 +175,7 @@ class IdxRepository {
                     price = value,
                     change = change,
                     changePercent = changePercent,
-                    timestamp = now
+                    timestamp = ts
                 )
             }
             map
@@ -189,7 +190,7 @@ class IdxRepository {
             val root = JSONObject(jsonString)
             if (!root.optBoolean("ok", false)) return null
             val item = root.getJSONObject("data")
-            parseQuote(item, System.currentTimeMillis())
+            parseQuote(item, parseGeneratedAtMillis(root))
         } catch (_: Exception) {
             null
         }
@@ -216,6 +217,20 @@ class IdxRepository {
         SimpleHttpClient.getString(urlString, connectTimeoutMs = 4_000, readTimeoutMs = 4_000)
 
     companion object {
+        /**
+         * Parses `generatedAt` ISO-8601 UTC timestamp from idx.xpp.wtf responses so cache age
+         * reflects when IDX data was generated upstream rather than device download time.
+         */
+        fun parseGeneratedAtMillis(root: JSONObject, fallbackMs: Long = System.currentTimeMillis()): Long {
+            val raw = root.optString("generatedAt", "").trim()
+            if (raw.isEmpty()) return fallbackMs
+            return try {
+                OffsetDateTime.parse(raw).toInstant().toEpochMilli()
+            } catch (_: Exception) {
+                fallbackMs
+            }
+        }
+
         fun formatPrice(symbol: String, price: Double): String {
             return if (symbol.equals("IHSG", ignoreCase = true) || symbol.equals("LQ45", ignoreCase = true)) {
                 String.format(Locale.US, "%,.2f", price)

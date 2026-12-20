@@ -312,6 +312,19 @@ fun SettingsTextInputDialog(
     )
 }
 
+class SettingsFocusTracker(private val focusKey: String?) {
+    private var nextIndex = 0
+    var targetIndex: Int = -1
+        private set
+
+    fun track(key: String? = null) {
+        if (key != null && key == focusKey && targetIndex < 0) {
+            targetIndex = nextIndex
+        }
+        nextIndex++
+    }
+}
+
 fun openDefaultLauncherSettings(context: Context) {
     try {
         val intent = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply {

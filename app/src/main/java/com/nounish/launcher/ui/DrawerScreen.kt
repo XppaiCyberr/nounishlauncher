@@ -100,6 +100,7 @@ fun DrawerScreen(
     monochromeIcons: Boolean = true,
     fontSize: String = "medium",
     searchBarAtBottom: Boolean = false,
+    autoFocusSearch: Boolean = false,
     recentApps: List<AppItem> = emptyList(),
     hapticFeedbackLevel: String = "standard",
     onSearchQueryChange: (String) -> Unit,
@@ -126,6 +127,16 @@ fun DrawerScreen(
 
     val calculationResult = remember(searchQuery) {
         MathEvaluator.evaluate(searchQuery)?.let { MathEvaluator.formatResult(it) }
+    }
+    var calcCopiedTrigger by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(autoFocusSearch) {
+        if (autoFocusSearch) {
+            delay(80L)
+            try {
+                focusRequester.requestFocus()
+            } catch (_: Exception) {}
+        }
     }
 
     var selectedAppForMenu by remember { mutableStateOf<AppItem?>(null) }
@@ -185,7 +196,9 @@ fun DrawerScreen(
             .statusBarsPadding()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
             .launcherGestures(
-                onSwipeDown = onCloseDrawer
+                onSwipeDown = onCloseDrawer,
+                enableSwipeLeftGesture = false,
+                enableSwipeRightGesture = false
             )
             .padding(horizontal = 20.dp)
     ) {
@@ -227,6 +240,7 @@ fun DrawerScreen(
                                     if (calculationResult != null) {
                                         LauncherHaptic.performMedium(haptic, hapticFeedbackLevel)
                                         clipboardManager.setText(AnnotatedString(calculationResult))
+                                        calcCopiedTrigger++
                                     } else if (apps.isNotEmpty()) {
                                         onAppClick(apps.first())
                                     }
@@ -343,6 +357,7 @@ fun DrawerScreen(
                 if (calculationResult != null) {
                     CalculationResultRow(
                         result = calculationResult,
+                        copiedTrigger = calcCopiedTrigger,
                         fontSize = fontSize,
                         hapticFeedbackLevel = hapticFeedbackLevel
                     )
@@ -434,7 +449,7 @@ fun DrawerScreen(
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         itemsIndexed(apps, key = { _, item -> item.key }) { index, app ->
-                            val isHidden = hiddenPackages.any { it == app.key || it == app.packageName }
+                            val isHidden = hiddenPackages.any { app.matchesStoredId(it) }
 
                             val isMatching = if (selectedLetter != null) {
                                 if (hasDirectMatches) {
@@ -577,8 +592,8 @@ fun DrawerScreen(
 
     // Long press action dialog for Drawer app item
     selectedAppForMenu?.let { app ->
-        val isPinned = pinnedPackages.any { it == app.key || it == app.packageName }
-        val isHidden = hiddenPackages.any { it == app.key || it == app.packageName }
+        val isPinned = pinnedPackages.any { app.matchesStoredId(it) }
+        val isHidden = hiddenPackages.any { app.matchesStoredId(it) }
 
         AlertDialog(
             onDismissRequest = { selectedAppForMenu = null },
@@ -875,6 +890,7 @@ private fun findTargetIndex(apps: List<AppItem>, target: Char): Int? {
 @Composable
 private fun CalculationResultRow(
     result: String,
+    copiedTrigger: Int = 0,
     fontSize: String = "medium",
     hapticFeedbackLevel: String = "standard",
     modifier: Modifier = Modifier
@@ -885,7 +901,13 @@ private fun CalculationResultRow(
     val haptic = LocalHapticFeedback.current
     var isCopied by remember { mutableStateOf(false) }
 
-    LaunchedEffect(isCopied) {
+    LaunchedEffect(copiedTrigger) {
+        if (copiedTrigger > 0) {
+            isCopied = true
+        }
+    }
+
+    LaunchedEffect(isCopied, copiedTrigger) {
         if (isCopied) {
             delay(1500)
             isCopied = false

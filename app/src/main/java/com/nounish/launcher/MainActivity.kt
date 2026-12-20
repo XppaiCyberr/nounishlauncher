@@ -16,16 +16,20 @@ import androidx.activity.viewModels
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -55,6 +60,7 @@ import com.nounish.launcher.ui.settings.SettingsAction
 import com.nounish.launcher.ui.theme.LauncherTheme
 import com.nounish.launcher.ui.theme.NounishLauncherTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -129,6 +135,9 @@ class MainActivity : ComponentActivity() {
                             Toast.makeText(this@MainActivity, "Wallpaper updated", Toast.LENGTH_SHORT).show()
                         }
                     }
+                    if (viewModel.settings.value.enableDailyWallpaper) {
+                        viewModel.setEnableDailyWallpaper(false)
+                    }
                     if (!viewModel.settings.value.showWallpaper) {
                         viewModel.setShowWallpaper(true)
                     }
@@ -145,6 +154,9 @@ class MainActivity : ComponentActivity() {
         try {
             val intent = Intent(Intent.ACTION_SET_WALLPAPER)
             startActivity(Intent.createChooser(intent, "Set Wallpaper"))
+            if (viewModel.settings.value.enableDailyWallpaper) {
+                viewModel.setEnableDailyWallpaper(false)
+            }
             if (!viewModel.settings.value.showWallpaper) {
                 viewModel.setShowWallpaper(true)
             }
@@ -287,274 +299,358 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         color = surfaceColor
                     ) {
-                    // Back button handling
-                    BackHandler(enabled = currentScreen != Screen.Home) {
-                        if (currentScreen == Screen.Drawer && searchQuery.isNotEmpty()) {
-                            viewModel.onSearchQueryChanged("")
-                        } else {
-                            currentScreen = Screen.Home
+                        val horizontalPages = remember(
+                            settings.enableLilDigestScreen,
+                            settings.enableGovernanceScreen,
+                            settings.enableLilGovernanceScreen
+                        ) {
+                            buildList {
+                                if (settings.enableLilDigestScreen) add(Screen.LilDigest)
+                                add(Screen.Home)
+                                if (settings.enableGovernanceScreen) add(Screen.Governance)
+                                if (settings.enableLilGovernanceScreen) add(Screen.LilGovernance)
+                            }
                         }
-                    }
-
-                    // Fast hardware-accelerated transitions
-                    AnimatedContent(
-                        targetState = currentScreen,
-                        transitionSpec = {
-                            val forwardTransitions = listOf(
-                                (Screen.Home to Screen.Governance),
-                                (Screen.Governance to Screen.LilGovernance),
-                                (Screen.Home to Screen.LilGovernance),
-                                (Screen.LilDigest to Screen.Home)
+                        var lastSpaceScreen by remember {
+                            mutableStateOf(
+                                if (currentScreen in horizontalPages) currentScreen else Screen.Home
                             )
-                            val backwardTransitions = listOf(
-                                (Screen.LilGovernance to Screen.Governance),
-                                (Screen.LilGovernance to Screen.Home),
-                                (Screen.Governance to Screen.Home),
-                                (Screen.Home to Screen.LilDigest)
-                            )
-                            if ((initialState to targetState) in forwardTransitions) {
-                                slideInHorizontally(
-                                    initialOffsetX = { it },
-                                    animationSpec = tween(durationMillis = 200)
-                                ) + fadeIn(animationSpec = tween(durationMillis = 150)) togetherWith
-                                    slideOutHorizontally(
-                                        targetOffsetX = { -it / 3 },
-                                        animationSpec = tween(durationMillis = 180)
-                                    ) + fadeOut(animationSpec = tween(durationMillis = 150))
-                            } else if ((initialState to targetState) in backwardTransitions) {
-                                slideInHorizontally(
-                                    initialOffsetX = { -it / 3 },
-                                    animationSpec = tween(durationMillis = 200)
-                                ) + fadeIn(animationSpec = tween(durationMillis = 150)) togetherWith
-                                    slideOutHorizontally(
-                                        targetOffsetX = { it },
-                                        animationSpec = tween(durationMillis = 180)
-                                    ) + fadeOut(animationSpec = tween(durationMillis = 150))
-                            } else {
-                                fadeIn(animationSpec = tween(durationMillis = 120)) togetherWith
-                                    fadeOut(animationSpec = tween(durationMillis = 90))
+                        }
+                        val pagerState = rememberPagerState(
+                            initialPage = horizontalPages.indexOf(
+                                if (lastSpaceScreen in horizontalPages) lastSpaceScreen else Screen.Home
+                            ).coerceAtLeast(0),
+                            pageCount = { horizontalPages.size }
+                        )
+
+                        // Keep pager anchored on last active space whenever horizontal pages toggle in Settings
+                        LaunchedEffect(horizontalPages) {
+                            val targetSpace = if (lastSpaceScreen in horizontalPages) lastSpaceScreen else Screen.Home
+                            lastSpaceScreen = targetSpace
+                            val targetIdx = horizontalPages.indexOf(targetSpace).coerceAtLeast(0)
+                            if (pagerState.currentPage != targetIdx) {
+                                pagerState.scrollToPage(targetIdx)
                             }
-                        },
-                        label = "ScreenTransition"
-                    ) { screen ->
-                        when (screen) {
-                            Screen.Home -> {
-                                HomeScreen(
-                                    state = HomeUiState(
-                                        settings = settings,
-                                        pinnedApps = pinnedApps,
-                                        cryptoCoins = homeCryptoList,
-                                        idxStocks = homeIdxList,
-                                        idxCategories = homeIdxCategories,
-                                        nounsAuction = homeNounsAuction,
-                                        nounsProposals = homeNounsList,
-                                        nounsCandidates = homeNounsCandidatesList,
-                                        hideWidgets = isHomeWidgetsHidden,
-                                        isRefreshing = isRefreshingData
-                                    ),
-                                    onAction = { action ->
-                                        when (action) {
-                                            is HomeAction.AppClick -> {
-                                                viewModel.recordRecentApp(action.app)
-                                                viewModel.appRepository.launchApp(action.app)
-                                            }
-                                            is HomeAction.AppInfoClick -> viewModel.appRepository.openAppInfo(action.app)
-                                            is HomeAction.UnpinApp -> viewModel.unpinApp(action.app)
-                                            is HomeAction.RenameApp -> viewModel.setAppCustomLabel(action.app, action.newLabel)
-                                            is HomeAction.ShortcutClick -> viewModel.appRepository.launchShortcut(action.shortcut)
-                                            HomeAction.NextNote -> viewModel.nextHomeScreenNote(DEFAULT_PASSIVE_NOTES.size)
-                                            HomeAction.OpenDrawer -> {
-                                                viewModel.onSearchQueryChanged("")
-                                                currentScreen = Screen.Drawer
-                                            }
-                                            HomeAction.OpenSettings -> currentScreen = Screen.Settings
-                                            HomeAction.SwipeLeft -> {
-                                                when (val target = resolveSwipeLeftTarget(settings)) {
-                                                    SwipeLeftTarget.Governance -> currentScreen = Screen.Governance
-                                                    SwipeLeftTarget.LilGovernance -> currentScreen = Screen.LilGovernance
-                                                    is SwipeLeftTarget.LaunchApp -> viewModel.appRepository.launchPackage(target.packageOrKey)
-                                                    SwipeLeftTarget.None -> Unit
-                                                }
-                                            }
-                                            HomeAction.SwipeRight -> {
-                                                if (settings.enableLilDigestScreen) {
-                                                    currentScreen = Screen.LilDigest
-                                                } else {
-                                                    settings.swipeRightPackage?.let { pkg ->
-                                                        viewModel.appRepository.launchPackage(pkg)
-                                                    }
-                                                }
-                                            }
-                                            HomeAction.DoubleTap -> {
-                                                if (settings.doubleTapHideWidgets) {
-                                                    LauncherHaptic.performTick(haptic, settings.hapticFeedbackLevel)
-                                                    isHomeWidgetsHidden = !isHomeWidgetsHidden
-                                                }
-                                            }
-                                            HomeAction.ManualRefresh -> viewModel.refreshMarketAndNounsData()
-                                        }
-                                    },
-                                    onLoadShortcuts = { app ->
-                                        viewModel.appRepository.loadShortcuts(app)
+                            if (currentScreen !in listOf(Screen.Drawer, Screen.Settings) && currentScreen != targetSpace) {
+                                currentScreen = targetSpace
+                            }
+                        }
+
+                        // Pager swipe -> update currentScreen & feed lifecycle
+                        LaunchedEffect(pagerState, horizontalPages) {
+                            snapshotFlow { pagerState.settledPage }
+                                .distinctUntilChanged()
+                                .collect { settledIdx ->
+                                    val settledScreen = horizontalPages.getOrNull(settledIdx) ?: Screen.Home
+                                    lastSpaceScreen = settledScreen
+                                    if (currentScreen !in listOf(Screen.Drawer, Screen.Settings)) {
+                                        currentScreen = settledScreen
                                     }
-                                )
-                            }
+                                }
+                        }
 
-                            Screen.Governance -> {
-                                GovernanceScreen(
-                                    proposals = governanceProposalsList,
-                                    candidates = governanceCandidatesList,
-                                    isRefreshing = isRefreshingData,
-                                    isLoadingOlderProposals = isLoadingOlderProposals,
-                                    isLoadingOlderCandidates = isLoadingOlderCandidates,
-                                    hasMoreProposals = hasMoreProposals,
-                                    hasMoreCandidates = hasMoreCandidates,
-                                    enableLilGovernance = settings.enableLilGovernanceScreen,
-                                    hapticFeedbackLevel = settings.hapticFeedbackLevel,
-                                    onRefresh = { viewModel.refreshMarketAndNounsData() },
-                                    onLoadOlderProposals = { viewModel.loadOlderProposals() },
-                                    onLoadOlderCandidates = { viewModel.loadOlderCandidates() },
-                                    onNavigateToLilGovernance = {
-                                        if (settings.enableLilGovernanceScreen) {
-                                            currentScreen = Screen.LilGovernance
-                                        }
-                                    },
-                                    onBack = { currentScreen = Screen.Home },
-                                    onOpenSettings = { currentScreen = Screen.Settings },
-                                    onDoubleTap = {}
-                                )
+                        // Programmatic navigation (Back, nav dots, Home button) -> animate pager to target space
+                        LaunchedEffect(currentScreen) {
+                            if (currentScreen !in listOf(Screen.Drawer, Screen.Settings)) {
+                                val targetSpace = if (currentScreen in horizontalPages) currentScreen else Screen.Home
+                                lastSpaceScreen = targetSpace
+                                val targetIdx = horizontalPages.indexOf(targetSpace).coerceAtLeast(0)
+                                if (pagerState.currentPage != targetIdx) {
+                                    pagerState.animateScrollToPage(targetIdx)
+                                }
                             }
+                        }
 
-                            Screen.LilGovernance -> {
-                                LilGovernanceScreen(
-                                    proposals = lilGovernanceProposalsList,
-                                    isRefreshing = isRefreshingData,
-                                    isLoadingOlderProposals = isLoadingOlderLilProposals,
-                                    hasMoreProposals = hasMoreLilProposals,
-                                    enableNounsGovernance = settings.enableGovernanceScreen,
-                                    hapticFeedbackLevel = settings.hapticFeedbackLevel,
-                                    onRefresh = { viewModel.refreshMarketAndNounsData() },
-                                    onLoadOlderProposals = { viewModel.loadOlderLilProposals() },
-                                    onBack = {
-                                        if (settings.enableGovernanceScreen) {
-                                            currentScreen = Screen.Governance
-                                        } else {
-                                            currentScreen = Screen.Home
-                                        }
-                                    },
-                                    onBackHome = { currentScreen = Screen.Home },
-                                    onNavigateToNounsGovernance = {
-                                        if (settings.enableGovernanceScreen) {
-                                            currentScreen = Screen.Governance
-                                        }
-                                    },
-                                    onOpenSettings = { currentScreen = Screen.Settings },
-                                    onDoubleTap = {}
-                                )
-                            }
-
-                            Screen.LilDigest -> {
-                                LilDigestScreen(
-                                    events = lilDigestEventsList,
-                                    isRefreshing = isRefreshingData,
-                                    isLoadingOlder = isLoadingOlderLilDigest,
-                                    hasMore = hasMoreLilDigest,
-                                    hapticFeedbackLevel = settings.hapticFeedbackLevel,
-                                    onRefresh = { viewModel.refreshMarketAndNounsData() },
-                                    onLoadOlder = { viewModel.loadOlderLilDigest() },
-                                    onBack = { currentScreen = Screen.Home },
-                                    onOpenSettings = { currentScreen = Screen.Settings },
-                                    onDoubleTap = {}
-                                )
-                            }
-
-                            Screen.Drawer -> {
-                                DrawerScreen(
-                                    apps = filteredApps,
-                                    searchQuery = searchQuery,
-                                    recentApps = recentApps,
-                                    pinnedPackages = settings.pinnedApps,
-                                    hiddenPackages = settings.hiddenApps,
-                                    usdRateState = usdRateState,
-                                    cryptoPriceEnabled = settings.cryptoPriceEnabled && settings.showDrawerUsdRate,
-                                    autoLaunchSingleMatch = settings.autoLaunchSingleMatch,
-                                    alphabetIndexOnRight = settings.alphabetIndexOnRight,
-                                    enableIndexAnimation = settings.enableIndexAnimation,
-                                    showAppIcons = settings.showAppIcons,
-                                    monochromeIcons = settings.monochromeIcons,
-                                    fontSize = settings.fontSize,
-                                    searchBarAtBottom = settings.searchBarAtBottom,
-                                    hapticFeedbackLevel = settings.hapticFeedbackLevel,
-                                    onSearchQueryChange = { query ->
-                                        viewModel.onSearchQueryChanged(query)
-                                    },
-                                    onAppClick = { app ->
-                                        viewModel.recordRecentApp(app)
-                                        viewModel.appRepository.launchApp(app)
+                        // Back button handling
+                        BackHandler(enabled = currentScreen != Screen.Home) {
+                            when (currentScreen) {
+                                Screen.Drawer -> {
+                                    if (searchQuery.isNotEmpty()) {
                                         viewModel.onSearchQueryChanged("")
-                                        currentScreen = Screen.Home
-                                    },
-                                    onTogglePinApp = { app ->
-                                        val isPinned = settings.pinnedApps.any { it == app.key || it == app.packageName }
-                                        if (isPinned) {
-                                            viewModel.unpinApp(app)
-                                        } else {
-                                            if (!viewModel.pinApp(app)) {
-                                                Toast.makeText(this@MainActivity, "Maximum 8 pinned apps reached. Unpin an app first.", Toast.LENGTH_SHORT).show()
-                                            }
-                                        }
-                                    },
-                                    onToggleHideApp = { app ->
-                                        viewModel.toggleHideApp(app)
-                                    },
-                                    onRenameApp = { app, newLabel ->
-                                        viewModel.setAppCustomLabel(app, newLabel)
-                                    },
-                                    onAppInfoClick = { app ->
-                                        viewModel.appRepository.openAppInfo(app)
-                                    },
-                                    onUninstallClick = { app ->
-                                        viewModel.appRepository.uninstallApp(app)
-                                    },
-                                    onRefreshUsdRate = {
-                                        viewModel.refreshUsdRate()
-                                    },
-                                    onCloseDrawer = {
-                                        viewModel.onSearchQueryChanged("")
-                                        currentScreen = Screen.Home
-                                    },
-                                    onLoadShortcuts = { app ->
-                                        viewModel.appRepository.loadShortcuts(app)
-                                    },
-                                    onShortcutClick = { shortcut ->
-                                        viewModel.appRepository.launchShortcut(shortcut)
-                                    }
-                                )
-                            }
-
-                            Screen.Settings -> {
-                                SettingsScreen(
-                                    settings = settings,
-                                    allApps = allApps,
-                                    dailyWallpaperStatus = if (dailyWallpaperState.totalCount > 0) {
-                                        "Active: #${dailyWallpaperState.activeIndex + 1}/${dailyWallpaperState.totalCount} (${dailyWallpaperState.activeEntry?.id ?: ""}) · Tap to switch"
                                     } else {
-                                        "Tap to fetch & switch wallpaper"
-                                    },
-                                    onAction = { action ->
-                                        when (action) {
-                                            SettingsAction.ChangeWallpaperSystem -> openSystemWallpaperPicker()
-                                            SettingsAction.ChangeWallpaperGallery -> openGalleryWallpaperPicker()
-                                            SettingsAction.ExportSettings -> exportSettingsLauncher.launch("nounish_launcher_backup.json")
-                                            SettingsAction.ImportSettings -> importSettingsLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
-                                            SettingsAction.CloseSettings -> currentScreen = Screen.Home
-                                            else -> viewModel.handleSettingsAction(action)
-                                        }
+                                        currentScreen = lastSpaceScreen
                                     }
-                                )
+                                }
+                                Screen.Settings -> currentScreen = lastSpaceScreen
+                                Screen.LilGovernance -> {
+                                    currentScreen = if (Screen.Governance in horizontalPages) Screen.Governance else Screen.Home
+                                }
+                                Screen.Governance, Screen.LilDigest -> currentScreen = Screen.Home
+                                Screen.Home -> Unit
                             }
                         }
-                    }
+
+                        val isOverlayOpen = currentScreen == Screen.Drawer || currentScreen == Screen.Settings
+
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            HorizontalPager(
+                                state = pagerState,
+                                beyondViewportPageCount = 1,
+                                userScrollEnabled = !isOverlayOpen,
+                                key = { index -> horizontalPages[index].name },
+                                modifier = Modifier.fillMaxSize()
+                            ) { pageIndex ->
+                                when (horizontalPages[pageIndex]) {
+                                    Screen.Home -> {
+                                        HomeScreen(
+                                            state = HomeUiState(
+                                                settings = settings,
+                                                pinnedApps = pinnedApps,
+                                                cryptoCoins = homeCryptoList,
+                                                idxStocks = homeIdxList,
+                                                idxCategories = homeIdxCategories,
+                                                nounsAuction = homeNounsAuction,
+                                                nounsProposals = homeNounsList,
+                                                nounsCandidates = homeNounsCandidatesList,
+                                                hideWidgets = isHomeWidgetsHidden,
+                                                isRefreshing = isRefreshingData,
+                                                hasVisibleWallpaper = hasVisibleWallpaper
+                                            ),
+                                            onAction = { action ->
+                                                when (action) {
+                                                    is HomeAction.AppClick -> {
+                                                        viewModel.recordRecentApp(action.app)
+                                                        viewModel.appRepository.launchApp(action.app)
+                                                    }
+                                                    is HomeAction.AppInfoClick -> viewModel.appRepository.openAppInfo(action.app)
+                                                    is HomeAction.UnpinApp -> viewModel.unpinApp(action.app)
+                                                    is HomeAction.RenameApp -> viewModel.setAppCustomLabel(action.app, action.newLabel)
+                                                    is HomeAction.ShortcutClick -> viewModel.appRepository.launchShortcut(action.shortcut)
+                                                    HomeAction.NextNote -> viewModel.nextHomeScreenNote(DEFAULT_PASSIVE_NOTES.size)
+                                                    HomeAction.OpenDrawer -> {
+                                                        viewModel.onSearchQueryChanged("")
+                                                        currentScreen = Screen.Drawer
+                                                    }
+                                                    HomeAction.OpenSettings -> currentScreen = Screen.Settings
+                                                    HomeAction.SwipeLeft -> {
+                                                        when (val target = resolveSwipeLeftTarget(settings)) {
+                                                            SwipeLeftTarget.Governance -> currentScreen = Screen.Governance
+                                                            SwipeLeftTarget.LilGovernance -> currentScreen = Screen.LilGovernance
+                                                            is SwipeLeftTarget.LaunchApp -> viewModel.appRepository.launchPackage(target.packageOrKey)
+                                                            SwipeLeftTarget.None -> Unit
+                                                        }
+                                                    }
+                                                    HomeAction.SwipeRight -> {
+                                                        if (settings.enableLilDigestScreen) {
+                                                            currentScreen = Screen.LilDigest
+                                                        } else {
+                                                            settings.swipeRightPackage?.let { pkg ->
+                                                                viewModel.appRepository.launchPackage(pkg)
+                                                            }
+                                                        }
+                                                    }
+                                                    HomeAction.DoubleTap -> {
+                                                        if (settings.doubleTapHideWidgets) {
+                                                            LauncherHaptic.performTick(haptic, settings.hapticFeedbackLevel)
+                                                            isHomeWidgetsHidden = !isHomeWidgetsHidden
+                                                        }
+                                                    }
+                                                    HomeAction.ManualRefresh -> viewModel.refreshMarketAndNounsData()
+                                                }
+                                            },
+                                            onLoadShortcuts = { app ->
+                                                viewModel.appRepository.loadShortcuts(app)
+                                            }
+                                        )
+                                    }
+
+                                    Screen.Governance -> {
+                                        GovernanceScreen(
+                                            proposals = governanceProposalsList,
+                                            candidates = governanceCandidatesList,
+                                            isRefreshing = isRefreshingData,
+                                            isLoadingOlderProposals = isLoadingOlderProposals,
+                                            isLoadingOlderCandidates = isLoadingOlderCandidates,
+                                            hasMoreProposals = hasMoreProposals,
+                                            hasMoreCandidates = hasMoreCandidates,
+                                            enableLilGovernance = settings.enableLilGovernanceScreen,
+                                            hapticFeedbackLevel = settings.hapticFeedbackLevel,
+                                            onRefresh = { viewModel.refreshMarketAndNounsData() },
+                                            onLoadOlderProposals = { viewModel.loadOlderProposals() },
+                                            onLoadOlderCandidates = { viewModel.loadOlderCandidates() },
+                                            onNavigateToLilGovernance = {
+                                                if (settings.enableLilGovernanceScreen) {
+                                                    currentScreen = Screen.LilGovernance
+                                                }
+                                            },
+                                            onBack = { currentScreen = Screen.Home },
+                                            onOpenSettings = { currentScreen = Screen.Settings },
+                                            onDoubleTap = {}
+                                        )
+                                    }
+
+                                    Screen.LilGovernance -> {
+                                        LilGovernanceScreen(
+                                            proposals = lilGovernanceProposalsList,
+                                            isRefreshing = isRefreshingData,
+                                            isLoadingOlderProposals = isLoadingOlderLilProposals,
+                                            hasMoreProposals = hasMoreLilProposals,
+                                            enableNounsGovernance = settings.enableGovernanceScreen,
+                                            hapticFeedbackLevel = settings.hapticFeedbackLevel,
+                                            onRefresh = { viewModel.refreshMarketAndNounsData() },
+                                            onLoadOlderProposals = { viewModel.loadOlderLilProposals() },
+                                            onBack = {
+                                                currentScreen = if (settings.enableGovernanceScreen) {
+                                                    Screen.Governance
+                                                } else {
+                                                    Screen.Home
+                                                }
+                                            },
+                                            onBackHome = { currentScreen = Screen.Home },
+                                            onNavigateToNounsGovernance = {
+                                                if (settings.enableGovernanceScreen) {
+                                                    currentScreen = Screen.Governance
+                                                }
+                                            },
+                                            onOpenSettings = { currentScreen = Screen.Settings },
+                                            onDoubleTap = {}
+                                        )
+                                    }
+
+                                    Screen.LilDigest -> {
+                                        LilDigestScreen(
+                                            events = lilDigestEventsList,
+                                            isRefreshing = isRefreshingData,
+                                            isLoadingOlder = isLoadingOlderLilDigest,
+                                            hasMore = hasMoreLilDigest,
+                                            hapticFeedbackLevel = settings.hapticFeedbackLevel,
+                                            onRefresh = { viewModel.refreshMarketAndNounsData() },
+                                            onLoadOlder = { viewModel.loadOlderLilDigest() },
+                                            onBack = { currentScreen = Screen.Home },
+                                            onOpenSettings = { currentScreen = Screen.Settings },
+                                            onDoubleTap = {}
+                                        )
+                                    }
+
+                                    Screen.Drawer, Screen.Settings -> Unit
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = currentScreen == Screen.Drawer,
+                                enter = slideInVertically(
+                                    initialOffsetY = { it / 5 },
+                                    animationSpec = tween(durationMillis = 190)
+                                ) + fadeIn(animationSpec = tween(durationMillis = 150)),
+                                exit = slideOutVertically(
+                                    targetOffsetY = { it / 5 },
+                                    animationSpec = tween(durationMillis = 150)
+                                ) + fadeOut(animationSpec = tween(durationMillis = 130)),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(LauncherTheme.colors.background)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = {}
+                                        )
+                                ) {
+                                    DrawerScreen(
+                                        apps = filteredApps,
+                                        searchQuery = searchQuery,
+                                        recentApps = recentApps,
+                                        pinnedPackages = settings.pinnedApps,
+                                        hiddenPackages = settings.hiddenApps,
+                                        usdRateState = usdRateState,
+                                        cryptoPriceEnabled = settings.cryptoPriceEnabled && settings.showDrawerUsdRate,
+                                        autoLaunchSingleMatch = settings.autoLaunchSingleMatch,
+                                        alphabetIndexOnRight = settings.alphabetIndexOnRight,
+                                        enableIndexAnimation = settings.enableIndexAnimation,
+                                        showAppIcons = settings.showAppIcons,
+                                        monochromeIcons = settings.monochromeIcons,
+                                        fontSize = settings.fontSize,
+                                        searchBarAtBottom = settings.searchBarAtBottom,
+                                        autoFocusSearch = settings.autoFocusSearch,
+                                        hapticFeedbackLevel = settings.hapticFeedbackLevel,
+                                        onSearchQueryChange = { query ->
+                                            viewModel.onSearchQueryChanged(query)
+                                        },
+                                        onAppClick = { app ->
+                                            viewModel.recordRecentApp(app)
+                                            viewModel.appRepository.launchApp(app)
+                                            viewModel.onSearchQueryChanged("")
+                                            currentScreen = Screen.Home
+                                        },
+                                        onTogglePinApp = { app ->
+                                            val isPinned = settings.pinnedApps.any { app.matchesStoredId(it) }
+                                            if (isPinned) {
+                                                viewModel.unpinApp(app)
+                                            } else {
+                                                if (!viewModel.pinApp(app)) {
+                                                    Toast.makeText(this@MainActivity, "Maximum 8 pinned apps reached. Unpin an app first.", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        },
+                                        onToggleHideApp = { app ->
+                                            viewModel.toggleHideApp(app)
+                                        },
+                                        onRenameApp = { app, newLabel ->
+                                            viewModel.setAppCustomLabel(app, newLabel)
+                                        },
+                                        onAppInfoClick = { app ->
+                                            viewModel.appRepository.openAppInfo(app)
+                                        },
+                                        onUninstallClick = { app ->
+                                            viewModel.appRepository.uninstallApp(app)
+                                        },
+                                        onRefreshUsdRate = {
+                                            viewModel.refreshUsdRate()
+                                        },
+                                        onCloseDrawer = {
+                                            viewModel.onSearchQueryChanged("")
+                                            currentScreen = lastSpaceScreen
+                                        },
+                                        onLoadShortcuts = { app ->
+                                            viewModel.appRepository.loadShortcuts(app)
+                                        },
+                                        onShortcutClick = { shortcut ->
+                                            viewModel.appRepository.launchShortcut(shortcut)
+                                        }
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = currentScreen == Screen.Settings,
+                                enter = fadeIn(animationSpec = tween(durationMillis = 150)),
+                                exit = fadeOut(animationSpec = tween(durationMillis = 120)),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(LauncherTheme.colors.background)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = {}
+                                        )
+                                ) {
+                                    SettingsScreen(
+                                        settings = settings,
+                                        allApps = allApps,
+                                        dailyWallpaperStatus = if (dailyWallpaperState.totalCount > 0) {
+                                            "Active: #${dailyWallpaperState.activeIndex + 1}/${dailyWallpaperState.totalCount} (${dailyWallpaperState.activeEntry?.id ?: ""}) · Tap to switch"
+                                        } else {
+                                            "Tap to fetch & switch wallpaper"
+                                        },
+                                        onAction = { action ->
+                                            when (action) {
+                                                SettingsAction.ChangeWallpaperSystem -> openSystemWallpaperPicker()
+                                                SettingsAction.ChangeWallpaperGallery -> openGalleryWallpaperPicker()
+                                                SettingsAction.ExportSettings -> exportSettingsLauncher.launch("nounish_launcher_backup.json")
+                                                SettingsAction.ImportSettings -> importSettingsLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
+                                                SettingsAction.CloseSettings -> currentScreen = lastSpaceScreen
+                                                else -> viewModel.handleSettingsAction(action)
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

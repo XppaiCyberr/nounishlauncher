@@ -12,12 +12,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,17 +34,23 @@ import com.nounish.launcher.ui.theme.LauncherTheme
 @Composable
 fun CryptoSettingsSection(
     settings: LauncherSettings,
-    onAction: (SettingsAction) -> Unit
+    onAction: (SettingsAction) -> Unit,
+    focusItemKey: String? = null
 ) {
     val colors = LauncherTheme.colors
     val typography = LauncherTheme.typography
+    val listState = rememberLazyListState()
     var showEditCoinsDialog by remember { mutableStateOf(false) }
     var showEditQuoteDialog by remember { mutableStateOf(false) }
 
+    val tracker = SettingsFocusTracker(focusItemKey)
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        tracker.track("crypto_enabled")
         item {
             SettingsSwitchRow(
                 title = "Enable crypto price label",
@@ -53,6 +61,7 @@ fun CryptoSettingsSection(
         }
 
         if (settings.cryptoPriceEnabled) {
+            tracker.track("show_home_crypto")
             item {
                 SettingsSwitchRow(
                     title = "Show crypto on home screen",
@@ -62,6 +71,7 @@ fun CryptoSettingsSection(
                 )
             }
 
+            tracker.track("drawer_usd_rate")
             item {
                 SettingsSwitchRow(
                     title = "Show USD/IDR rate in app drawer",
@@ -71,6 +81,7 @@ fun CryptoSettingsSection(
                 )
             }
 
+            tracker.track("websocket_home")
             item {
                 SettingsSwitchRow(
                     title = "Live WebSocket for Home screen",
@@ -80,6 +91,7 @@ fun CryptoSettingsSection(
                 )
             }
 
+            tracker.track("crypto_coins")
             item {
                 SettingsActionRow(
                     title = "Coins",
@@ -88,6 +100,7 @@ fun CryptoSettingsSection(
                 )
             }
 
+            tracker.track("crypto_quote")
             item {
                 SettingsActionRow(
                     title = "Quote currency",
@@ -98,6 +111,12 @@ fun CryptoSettingsSection(
         }
 
         item { Spacer(modifier = Modifier.height(24.dp)) }
+    }
+
+    LaunchedEffect(focusItemKey, tracker.targetIndex) {
+        if (focusItemKey != null && tracker.targetIndex >= 0) {
+            listState.animateScrollToItem(tracker.targetIndex)
+        }
     }
 
     if (showEditCoinsDialog) {

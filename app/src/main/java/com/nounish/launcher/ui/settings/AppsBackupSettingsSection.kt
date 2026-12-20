@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -24,17 +26,23 @@ import com.nounish.launcher.ui.theme.LauncherTheme
 fun AppsBackupSettingsSection(
     settings: LauncherSettings,
     allApps: List<AppItem>,
-    onAction: (SettingsAction) -> Unit
+    onAction: (SettingsAction) -> Unit,
+    focusItemKey: String? = null
 ) {
     val colors = LauncherTheme.colors
     val typography = LauncherTheme.typography
+    val listState = rememberLazyListState()
+    val tracker = SettingsFocusTracker(focusItemKey)
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        tracker.track()
         item { SettingsSectionHeader(title = "Backup & Restore") }
 
+        tracker.track("export_json")
         item {
             SettingsActionRow(
                 title = "Export settings (JSON)",
@@ -43,6 +51,7 @@ fun AppsBackupSettingsSection(
             )
         }
 
+        tracker.track("import_json")
         item {
             SettingsActionRow(
                 title = "Import settings (JSON)",
@@ -51,9 +60,11 @@ fun AppsBackupSettingsSection(
             )
         }
 
+        tracker.track("pinned_apps")
         item { SettingsSectionHeader(title = "Pinned Apps (${settings.pinnedApps.size}/8)") }
 
         if (settings.pinnedApps.isEmpty()) {
+            tracker.track()
             item {
                 Text(
                     text = "No pinned apps. Long-press any app in the drawer to pin.",
@@ -63,8 +74,9 @@ fun AppsBackupSettingsSection(
                 )
             }
         } else {
+            settings.pinnedApps.forEach { _ -> tracker.track() }
             itemsIndexed(settings.pinnedApps) { index, pkg ->
-                val app = allApps.find { it.key == pkg || it.packageName == pkg }
+                val app = AppItem.findByStoredId(allApps, pkg)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -123,10 +135,11 @@ fun AppsBackupSettingsSection(
         }
 
         if (settings.hiddenApps.isNotEmpty()) {
+            tracker.track("hidden_apps")
             item { SettingsSectionHeader(title = "Hidden Apps (${settings.hiddenApps.size})") }
 
             items(settings.hiddenApps.toList()) { pkg ->
-                val app = allApps.find { it.key == pkg || it.packageName == pkg }
+                val app = AppItem.findByStoredId(allApps, pkg)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -153,5 +166,11 @@ fun AppsBackupSettingsSection(
         }
 
         item { Spacer(modifier = Modifier.height(24.dp)) }
+    }
+
+    LaunchedEffect(focusItemKey, tracker.targetIndex) {
+        if (focusItemKey != null && tracker.targetIndex >= 0) {
+            listState.animateScrollToItem(tracker.targetIndex)
+        }
     }
 }

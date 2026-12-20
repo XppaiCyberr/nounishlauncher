@@ -105,6 +105,20 @@ fun HomeScreen(
 
     var pullDistancePx by remember { mutableFloatStateOf(0f) }
 
+    val hasLeftPagerPage = settings.enableGovernanceScreen || settings.enableLilGovernanceScreen
+    val hasRightPagerPage = settings.enableLilDigestScreen
+    var showHiddenWidgetsHint by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.hideWidgets, state.hasVisibleWallpaper) {
+        if (state.hideWidgets && !state.hasVisibleWallpaper) {
+            showHiddenWidgetsHint = true
+            delay(2500L)
+            showHiddenWidgetsHint = false
+        } else {
+            showHiddenWidgetsHint = false
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -125,14 +139,20 @@ fun HomeScreen(
                 },
                 onSwipeLeft = { onAction(HomeAction.SwipeLeft) },
                 onSwipeRight = { onAction(HomeAction.SwipeRight) },
-                onDoubleTap = { onAction(HomeAction.DoubleTap) },
+                onDoubleTap = if (settings.doubleTapHideWidgets) {
+                    { onAction(HomeAction.DoubleTap) }
+                } else {
+                    null
+                },
                 onLongPress = { onAction(HomeAction.OpenSettings) },
                 onPullDownDelta = { delta ->
                     if (settings.swipeDownAction == "refresh") {
                         pullDistancePx = delta
                     }
                 },
-                onPullDownRelease = { pullDistancePx = 0f }
+                onPullDownRelease = { pullDistancePx = 0f },
+                enableSwipeLeftGesture = !hasLeftPagerPage && !settings.swipeLeftPackage.isNullOrBlank(),
+                enableSwipeRightGesture = !hasRightPagerPage && !settings.swipeRightPackage.isNullOrBlank()
             )
             .padding(horizontal = 24.dp)
     ) {
@@ -315,6 +335,21 @@ fun HomeScreen(
                     }
                 }
             }
+        }
+
+        AnimatedVisibility(
+            visible = showHiddenWidgetsHint,
+            enter = fadeIn(animationSpec = tween(200)),
+            exit = fadeOut(animationSpec = tween(450)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 32.dp)
+        ) {
+            Text(
+                text = "Widgets hidden · Double-tap to show",
+                style = typography.settingsDescription,
+                color = colors.textSecondary.copy(alpha = 0.65f)
+            )
         }
     }
 

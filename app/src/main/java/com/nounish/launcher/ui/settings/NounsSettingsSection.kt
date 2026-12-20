@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -17,17 +19,32 @@ import com.nounish.launcher.data.LauncherSettings
 @Composable
 fun NounsSettingsSection(
     settings: LauncherSettings,
-    onAction: (SettingsAction) -> Unit
+    onAction: (SettingsAction) -> Unit,
+    focusItemKey: String? = null
 ) {
+    val listState = rememberLazyListState()
     var showAuctionPositionDialog by remember { mutableStateOf(false) }
     var showDisplayModeDialog by remember { mutableStateOf(false) }
     var showMaxCountDialog by remember { mutableStateOf(false) }
     var showStatusFilterDialog by remember { mutableStateOf(false) }
+    var showRpcUrlDialog by remember { mutableStateOf(false) }
+
+    var itemCounter = 0
+    var targetScrollIdx = -1
+    fun track(key: String) {
+        if (key == focusItemKey && targetScrollIdx < 0) {
+            targetScrollIdx = itemCounter
+        }
+        itemCounter++
+    }
+    fun trackSpacer() { itemCounter++ }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        track("nouns_auction")
         item {
             SettingsSwitchRow(
                 title = "Show Nouns live auction",
@@ -38,6 +55,7 @@ fun NounsSettingsSection(
         }
 
         if (settings.showNounsAuction) {
+            track("nouns_auction_position")
             item {
                 val posLabel = if (settings.nounsAuctionPosition == "below_clock") "Below clock" else "Top right (Default)"
                 SettingsActionRow(
@@ -47,6 +65,7 @@ fun NounsSettingsSection(
                 )
             }
 
+            track("nouns_auction_image")
             item {
                 SettingsSwitchRow(
                     title = "Show Noun auction image",
@@ -57,6 +76,7 @@ fun NounsSettingsSection(
             }
         }
 
+        track("show_home_nouns")
         item {
             SettingsSwitchRow(
                 title = "Show Nouns DAO feed",
@@ -67,6 +87,7 @@ fun NounsSettingsSection(
         }
 
         if (settings.showHomeNouns) {
+            track("nouns_display_mode")
             item {
                 val modeLabel = when (settings.nounsDisplayMode) {
                     "auction" -> "Auction only"
@@ -81,6 +102,7 @@ fun NounsSettingsSection(
                 )
             }
 
+            track("nouns_max_count")
             item {
                 SettingsActionRow(
                     title = "Items to display",
@@ -90,6 +112,7 @@ fun NounsSettingsSection(
             }
 
             if (settings.nounsDisplayMode != "candidates" && settings.nounsDisplayMode != "auction") {
+                track("nouns_status_filter")
                 item {
                     SettingsActionRow(
                         title = "Proposal status filter",
@@ -100,6 +123,7 @@ fun NounsSettingsSection(
             }
         }
 
+        track("gov_screen")
         item {
             SettingsSwitchRow(
                 title = "Second home screen (Governance)",
@@ -109,6 +133,7 @@ fun NounsSettingsSection(
             )
         }
 
+        track("lil_gov_screen")
         item {
             SettingsSwitchRow(
                 title = "Third home screen (Lil Nouns DAO)",
@@ -118,6 +143,7 @@ fun NounsSettingsSection(
             )
         }
 
+        track("lil_digest_screen")
         item {
             SettingsSwitchRow(
                 title = "Swipe right gesture (Lil Nouns Digest)",
@@ -127,7 +153,27 @@ fun NounsSettingsSection(
             )
         }
 
+        trackSpacer()
+        item { SettingsSectionHeader(title = "Network") }
+
+        track("custom_rpc_url")
+        item {
+            SettingsActionRow(
+                title = "Ethereum RPC URL",
+                subtitle = settings.customEthereumRpcUrl.ifBlank {
+                    "Default (Public Mainnet RPC fallback list)"
+                },
+                onClick = { showRpcUrlDialog = true }
+            )
+        }
+
         item { Spacer(modifier = Modifier.height(24.dp)) }
+    }
+
+    LaunchedEffect(focusItemKey, targetScrollIdx) {
+        if (focusItemKey != null && targetScrollIdx >= 0) {
+            listState.animateScrollToItem(targetScrollIdx)
+        }
     }
 
     if (showAuctionPositionDialog) {
@@ -175,6 +221,22 @@ fun NounsSettingsSection(
             onSelect = { onAction(SettingsAction.UpdateNounsStatusFilter(it)) },
             onDismiss = { showStatusFilterDialog = false },
             listHeight = 180.dp
+        )
+    }
+
+    if (showRpcUrlDialog) {
+        SettingsTextInputDialog(
+            title = "Ethereum RPC URL",
+            description = "Enter a custom Ethereum Mainnet JSON-RPC endpoint (Alchemy, Infura, or local node). Leave blank for public fallback RPCs:",
+            initialValue = settings.customEthereumRpcUrl,
+            onConfirm = { onAction(SettingsAction.UpdateCustomEthereumRpcUrl(it)) },
+            onDismiss = { showRpcUrlDialog = false },
+            dismissLabel = if (settings.customEthereumRpcUrl.isNotBlank()) "Reset Default" else "Cancel",
+            onSecondaryAction = if (settings.customEthereumRpcUrl.isNotBlank()) {
+                { onAction(SettingsAction.UpdateCustomEthereumRpcUrl("")) }
+            } else {
+                null
+            }
         )
     }
 }

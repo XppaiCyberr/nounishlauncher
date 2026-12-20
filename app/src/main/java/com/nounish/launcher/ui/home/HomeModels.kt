@@ -20,7 +20,8 @@ data class HomeUiState(
     val nounsProposals: List<NounsProposalUi>,
     val nounsCandidates: List<NounsCandidateUi>,
     val hideWidgets: Boolean,
-    val isRefreshing: Boolean
+    val isRefreshing: Boolean,
+    val hasVisibleWallpaper: Boolean = false
 )
 
 sealed interface HomeAction {

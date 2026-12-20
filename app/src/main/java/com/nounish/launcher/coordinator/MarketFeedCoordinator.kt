@@ -109,6 +109,28 @@ internal fun buildPollPlan(settings: LauncherSettings): PollPlan {
     )
 }
 
+internal fun resolveIdxDisplayQuotes(
+    displayMode: String,
+    idxSymbols: List<String>,
+    categoriesMap: Map<String, List<CachedIdxQuote>>,
+    flatQuotesMap: Map<String, CachedIdxQuote>
+): List<CachedIdxQuote> {
+    val modeLower = displayMode.lowercase(Locale.US)
+    return when (modeLower) {
+        "gainers", "losers" -> categoriesMap[modeLower].orEmpty().take(5)
+        "indices" -> categoriesMap["indices"].takeIf { !it.isNullOrEmpty() }
+            ?: listOf("IHSG", "LQ45").mapNotNull { flatQuotesMap[it] }
+        else -> {
+            val watchlistBySymbol = categoriesMap["watchlist"].orEmpty()
+                .associateBy { it.symbol.trim().uppercase(Locale.US).removeSuffix(".JK") }
+            idxSymbols.mapNotNull { sym ->
+                val clean = sym.trim().uppercase(Locale.US).removeSuffix(".JK")
+                watchlistBySymbol[clean] ?: flatQuotesMap[clean]
+            }
+        }
+    }
+}
+
 class MarketFeedCoordinator(
     private val application: Application,
     private val scope: CoroutineScope,
@@ -151,25 +173,27 @@ class MarketFeedCoordinator(
 
     val homeIdxList: StateFlow<List<IdxItemUi>> = combine(
         settingsFlow.map { it.idxDisplayMode to it.idxSymbols }.distinctUntilChanged(),
-        cacheStore.cache.map { it.idxQuotes to it.idxTimestamp }.distinctUntilChanged()
-    ) { (displayMode, idxSymbols), (cachedMap, timestamp) ->
+        cacheStore.cache.map { Triple(it.idxCategories, it.idxQuotes, it.idxTimestamp) }.distinctUntilChanged()
+    ) { (displayMode, idxSymbols), (categoriesMap, cachedMap, timestamp) ->
         val now = System.currentTimeMillis()
         val modeLower = displayMode.lowercase(Locale.US)
-        val symbolsToDisplay = when (modeLower) {
-            "indices" -> listOf("IHSG", "LQ45")
-            else -> idxSymbols
-        }
         val isStale = timestamp <= 0L || (now - timestamp) > 300_000L
         val ageMarker = if (isStale && timestamp > 0L) PriceRepository.formatAgeMarker(timestamp) else ""
 
-        if (modeLower in listOf("gainers", "losers") && cachedMap.isNotEmpty()) {
-            cachedMap.values.take(5).map { quote ->
+        if (modeLower in listOf("gainers", "losers")) {
+            resolveIdxDisplayQuotes(displayMode, idxSymbols, categoriesMap, cachedMap).map { quote ->
                 quote.toUi(isStale, ageMarker)
             }
         } else {
+            val symbolsToDisplay = when (modeLower) {
+                "indices" -> listOf("IHSG", "LQ45")
+                else -> idxSymbols
+            }
+            val catBySymbol = categoriesMap[modeLower].orEmpty()
+                .associateBy { it.symbol.trim().uppercase(Locale.US).removeSuffix(".JK") }
             symbolsToDisplay.map { sym ->
                 val clean = sym.trim().uppercase(Locale.US).removeSuffix(".JK")
-                val quote = cachedMap[clean]
+                val quote = catBySymbol[clean] ?: cachedMap[clean]
                 if (quote != null) {
                     quote.toUi(isStale, ageMarker, overrideSymbol = clean)
                 } else {
@@ -557,8 +581,10 @@ class MarketFeedCoordinator(
             if (!categoriesMap.isNullOrEmpty()) {
                 val now = System.currentTimeMillis()
                 val cachedCategories = mutableMapOf<String, List<CachedIdxQuote>>()
+                var latestUpstreamTs = 0L
                 categoriesMap.forEach { (cat, list) ->
                     cachedCategories[cat] = list.map { q ->
+                        if (q.timestamp > latestUpstreamTs) latestUpstreamTs = q.timestamp
                         CachedIdxQuote(
                             symbol = q.symbol,
                             name = q.name,
@@ -568,11 +594,12 @@ class MarketFeedCoordinator(
                             volume = q.volume,
                             high = q.high,
                             low = q.low,
-                            timestamp = now
+                            timestamp = q.timestamp.takeIf { it > 0L } ?: now
                         )
                     }
                 }
-                cacheStore.updateIdxCategories(cachedCategories, now)
+                val effectiveTs = latestUpstreamTs.takeIf { it > 0L } ?: now
+                cacheStore.updateIdxCategories(cachedCategories, effectiveTs)
             }
         } else {
             val result = idxRepository.fetchIdxData(
@@ -582,6 +609,7 @@ class MarketFeedCoordinator(
             val quotes = result.getOrNull()
             if (!quotes.isNullOrEmpty()) {
                 val now = System.currentTimeMillis()
+                val effectiveTs = quotes.maxOfOrNull { it.timestamp }?.takeIf { it > 0L } ?: now
                 val list = quotes.map { q ->
                     CachedIdxQuote(
                         symbol = q.symbol,
@@ -592,13 +620,11 @@ class MarketFeedCoordinator(
                         volume = q.volume,
                         high = q.high,
                         low = q.low,
-                        timestamp = now
+                        timestamp = q.timestamp.takeIf { it > 0L } ?: effectiveTs
                     )
                 }
                 val mode = currentSettings.idxDisplayMode.lowercase(Locale.US)
-                val catMap = cacheStore.cache.value.idxCategories.toMutableMap()
-                catMap[mode] = list
-                cacheStore.updateIdxCategories(catMap, now)
+                cacheStore.updateIdxCategories(mapOf(mode to list), effectiveTs)
             }
         }
     }

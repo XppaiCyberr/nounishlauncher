@@ -26,10 +26,18 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = file("${rootDir}/release.jks")
-            storePassword = "nounish123"
-            keyAlias = "nounish"
-            keyPassword = "nounish123"
+            val envStore = System.getenv("RELEASE_KEYSTORE_PATH")
+                ?: findProperty("RELEASE_KEYSTORE_PATH") as String?
+            storeFile = file(envStore ?: "${rootDir}/release.jks")
+            storePassword = System.getenv("RELEASE_STORE_PASSWORD")
+                ?: findProperty("RELEASE_STORE_PASSWORD") as String?
+                ?: "nounish123"
+            keyAlias = System.getenv("RELEASE_KEY_ALIAS")
+                ?: findProperty("RELEASE_KEY_ALIAS") as String?
+                ?: "nounish"
+            keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+                ?: findProperty("RELEASE_KEY_PASSWORD") as String?
+                ?: "nounish123"
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true

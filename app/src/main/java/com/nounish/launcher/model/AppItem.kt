@@ -36,7 +36,30 @@ data class AppItem(
             return if (isWorkProfile) "$base (Work)" else base
         }
 
+    fun matchesStoredId(id: String): Boolean {
+        if (key == id) return true
+        val isLegacyBarePackage = !id.contains("/") && !id.contains("#")
+        return isLegacyBarePackage && !isWorkProfile && packageName == id
+    }
+
     companion object {
+        /**
+         * Resolves a stored app identifier ([AppItem.key] or legacy bare packageName)
+         * without letting a bare package entry leak onto Work Profile siblings.
+         */
+        fun findByStoredId(apps: List<AppItem>, storedId: String): AppItem? {
+            if (storedId.isBlank()) return null
+            apps.find { it.key == storedId }?.let { return it }
+            val isLegacyBare = !storedId.contains("/") && !storedId.contains("#")
+            if (isLegacyBare) {
+                return apps.find { !it.isWorkProfile && it.packageName == storedId }
+                    ?: apps.find { it.packageName == storedId }
+            }
+            val wantWork = storedId.contains("#work")
+            val cleanPkg = storedId.substringBefore("/").substringBefore("#")
+            return apps.find { it.packageName == cleanPkg && it.isWorkProfile == wantWork }
+        }
+
         fun normalizeForSorting(text: String): String {
             val trimmed = text.trim()
             if (trimmed.isEmpty()) return ""

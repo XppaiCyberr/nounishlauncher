@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -17,15 +19,20 @@ import com.nounish.launcher.data.LauncherSettings
 @Composable
 fun IdxSettingsSection(
     settings: LauncherSettings,
-    onAction: (SettingsAction) -> Unit
+    onAction: (SettingsAction) -> Unit,
+    focusItemKey: String? = null
 ) {
+    val listState = rememberLazyListState()
     var showIdxModeDialog by remember { mutableStateOf(false) }
     var showIdxSymbolsDialog by remember { mutableStateOf(false) }
+    val tracker = SettingsFocusTracker(focusItemKey)
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        tracker.track("show_home_idx")
         item {
             SettingsSwitchRow(
                 title = "Show IDX stocks on home screen",
@@ -36,6 +43,7 @@ fun IdxSettingsSection(
         }
 
         if (settings.showHomeIdx) {
+            tracker.track("idx_display_mode")
             item {
                 val modeLabel = when (settings.idxDisplayMode) {
                     "auto_rotate" -> "Auto Rotate (Indices, Gainers, Losers, Watchlist)"
@@ -52,6 +60,7 @@ fun IdxSettingsSection(
             }
 
             if (settings.idxDisplayMode == "auto_rotate") {
+                tracker.track("idx_rotation_interval")
                 item {
                     SettingsActionRow(
                         title = "IDX rotation interval",
@@ -71,6 +80,7 @@ fun IdxSettingsSection(
             }
 
             if (settings.idxDisplayMode == "watchlist" || settings.idxDisplayMode == "auto_rotate") {
+                tracker.track("idx_watchlist")
                 item {
                     SettingsActionRow(
                         title = "IDX Watchlist",
@@ -82,6 +92,12 @@ fun IdxSettingsSection(
         }
 
         item { Spacer(modifier = Modifier.height(24.dp)) }
+    }
+
+    LaunchedEffect(focusItemKey, tracker.targetIndex) {
+        if (focusItemKey != null && tracker.targetIndex >= 0) {
+            listState.animateScrollToItem(tracker.targetIndex)
+        }
     }
 
     if (showIdxModeDialog) {

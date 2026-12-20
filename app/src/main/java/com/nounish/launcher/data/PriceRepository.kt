@@ -62,9 +62,71 @@ class PriceRepository {
         val cleanQuote = quoteCurrency.trim().uppercase(Locale.US).ifEmpty { "USDT" }
         return if (commonQuotes.any { clean.endsWith(it) && clean.length > it.length }) {
             clean
+        } else if (clean == cleanQuote) {
+            val safeQuote = if (clean == "USDT") "USDC" else "USDT"
+            "$clean$safeQuote"
         } else {
-            "${clean}${cleanQuote}"
+            "$clean$cleanQuote"
         }
+    }
+
+    private fun parseTickerObject(
+        item: JSONObject,
+        pairMap: Map<String, String>,
+        cachedSparklines: Map<String, String>,
+        now: Long,
+        targetMap: MutableMap<String, CoinTicker>
+    ) {
+        val pair = item.optString("symbol")
+        if (pair.isBlank()) return
+        val priceRaw = item.optString("lastPrice", item.optString("price", "0")).toDoubleOrNull() ?: 0.0
+        val changePercentRaw = item.optString("priceChangePercent", "0").toDoubleOrNull() ?: 0.0
+        val highRaw = item.optString("highPrice", "0").toDoubleOrNull() ?: 0.0
+        val lowRaw = item.optString("lowPrice", "0").toDoubleOrNull() ?: 0.0
+
+        val formattedPrice = formatPrice(priceRaw)
+        val formattedChange = formatPercent(changePercentRaw)
+        val formattedHigh = formatPrice(highRaw)
+        val formattedLow = formatPrice(lowRaw)
+
+        pairMap.filter { it.value == pair }.forEach { (origSym, _) ->
+            val cleanSym = origSym.trim().uppercase(Locale.US)
+            val sparkline = cachedSparklines[cleanSym] ?: ""
+            targetMap[cleanSym] = CoinTicker(
+                price = formattedPrice,
+                changePercent = changePercentRaw,
+                formattedChange = formattedChange,
+                highPrice = formattedHigh,
+                lowPrice = formattedLow,
+                timestamp = now,
+                sparkline = sparkline
+            )
+        }
+    }
+
+    private suspend fun attachSparklines(
+        tradingPairs: List<String>,
+        pairMap: Map<String, String>,
+        priceMap: MutableMap<String, CoinTicker>
+    ) {
+        if (tradingPairs.isEmpty() || priceMap.isEmpty()) return
+        try {
+            coroutineScope {
+                val klineJobs = tradingPairs.map { pair ->
+                    async { pair to fetchKlines(pair) }
+                }.awaitAll()
+
+                for ((pair, klinePrices) in klineJobs) {
+                    val spark = generateSparkline(klinePrices)
+                    pairMap.filter { it.value == pair }.forEach { (origSym, _) ->
+                        val cleanSym = origSym.trim().uppercase(Locale.US)
+                        priceMap[cleanSym]?.let { current ->
+                            priceMap[cleanSym] = current.copy(sparkline = spark)
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {}
     }
 
     suspend fun fetchPrices(
@@ -99,6 +161,36 @@ class PriceRepository {
                     throw RateLimitException(httpResp.retryAfterSeconds ?: 60L)
                 }
 
+                // If one bad user symbol fails the whole batch (HTTP 400), query valid symbols individually
+                if (responseCode == 400 && tradingPairs.size > 1) {
+                    val individualMap = mutableMapOf<String, CoinTicker>()
+                    val now = System.currentTimeMillis()
+                    coroutineScope {
+                        val jobs = tradingPairs.map { pair ->
+                            async {
+                                val singleUrl = "https://$host/api/v3/ticker/24hr?symbol=${URLEncoder.encode(pair, "UTF-8")}"
+                                SimpleHttpClient.get(singleUrl, connectTimeoutMs = 4_000, readTimeoutMs = 4_000)
+                            }
+                        }.awaitAll()
+                        jobs.forEach { singleResp ->
+                            if (singleResp != null && singleResp.code in 200..299 && !singleResp.body.isNullOrBlank()) {
+                                runCatching {
+                                    parseTickerObject(JSONObject(singleResp.body), pairMap, cachedSparklines, now, individualMap)
+                                }
+                            }
+                        }
+                    }
+                    if (individualMap.isNotEmpty()) {
+                        if (fetchSparklines) {
+                            val resolvedPairs = individualMap.keys.mapNotNull { pairMap[it] }.distinct()
+                            attachSparklines(resolvedPairs, pairMap, individualMap)
+                        }
+                        return@withContext Result.success(individualMap)
+                    }
+                    lastException = RuntimeException("HTTP 400")
+                    continue
+                }
+
                 val response = httpResp.body
                 if (responseCode in 200..299 && !response.isNullOrBlank()) {
                     val jsonArray = JSONArray(response)
@@ -106,54 +198,11 @@ class PriceRepository {
                     val now = System.currentTimeMillis()
 
                     for (i in 0 until jsonArray.length()) {
-                        val item = jsonArray.getJSONObject(i)
-                        val pair = item.getString("symbol")
-                        val priceRaw = item.optString("lastPrice", item.optString("price", "0")).toDoubleOrNull() ?: 0.0
-                        val changePercentRaw = item.optString("priceChangePercent", "0").toDoubleOrNull() ?: 0.0
-                        val highRaw = item.optString("highPrice", "0").toDoubleOrNull() ?: 0.0
-                        val lowRaw = item.optString("lowPrice", "0").toDoubleOrNull() ?: 0.0
-
-                        val formattedPrice = formatPrice(priceRaw)
-                        val formattedChange = formatPercent(changePercentRaw)
-                        val formattedHigh = formatPrice(highRaw)
-                        val formattedLow = formatPrice(lowRaw)
-
-                        pairMap.filter { it.value == pair }.forEach { (origSym, _) ->
-                            val cleanSym = origSym.trim().uppercase(Locale.US)
-                            val sparkline = cachedSparklines[cleanSym] ?: ""
-                            priceMap[cleanSym] = CoinTicker(
-                                price = formattedPrice,
-                                changePercent = changePercentRaw,
-                                formattedChange = formattedChange,
-                                highPrice = formattedHigh,
-                                lowPrice = formattedLow,
-                                timestamp = now,
-                                sparkline = sparkline
-                            )
-                        }
+                        parseTickerObject(jsonArray.getJSONObject(i), pairMap, cachedSparklines, now, priceMap)
                     }
 
-                    // Optionally fetch 24h klines sparklines if requested
                     if (fetchSparklines) {
-                        try {
-                            coroutineScope {
-                                val klineJobs = tradingPairs.map { pair ->
-                                    async {
-                                        pair to fetchKlines(pair)
-                                    }
-                                }.awaitAll()
-
-                                for ((pair, klinePrices) in klineJobs) {
-                                    val spark = generateSparkline(klinePrices)
-                                    pairMap.filter { it.value == pair }.forEach { (origSym, _) ->
-                                        val cleanSym = origSym.trim().uppercase(Locale.US)
-                                        priceMap[cleanSym]?.let { current ->
-                                            priceMap[cleanSym] = current.copy(sparkline = spark)
-                                        }
-                                    }
-                                }
-                            }
-                        } catch (_: Exception) {}
+                        attachSparklines(tradingPairs, pairMap, priceMap)
                     }
 
                     return@withContext Result.success(priceMap)
@@ -231,34 +280,49 @@ class PriceRepository {
     }
 
     suspend fun fetchKlines(pair: String): List<Double> = withContext(Dispatchers.IO) {
-        val urlString = "https://data-api.binance.vision/api/v3/klines?symbol=$pair&interval=2h&limit=12"
-        try {
-            val body = SimpleHttpClient.getString(urlString, connectTimeoutMs = 4_000, readTimeoutMs = 4_000)
-            if (!body.isNullOrBlank()) {
-                val json = JSONArray(body)
-                val closes = mutableListOf<Double>()
-                for (i in 0 until json.length()) {
-                    val bar = json.getJSONArray(i)
-                    val closePrice = bar.getString(4).toDoubleOrNull() ?: 0.0
-                    closes.add(closePrice)
+        val encodedPair = URLEncoder.encode(pair, "UTF-8")
+        for (host in hosts) {
+            val urlString = "https://$host/api/v3/klines?symbol=$encodedPair&interval=2h&limit=12"
+            try {
+                val body = SimpleHttpClient.getString(urlString, connectTimeoutMs = 4_000, readTimeoutMs = 4_000)
+                if (!body.isNullOrBlank()) {
+                    val json = JSONArray(body)
+                    val closes = mutableListOf<Double>()
+                    for (i in 0 until json.length()) {
+                        val bar = json.getJSONArray(i)
+                        val closePrice = bar.getString(4).toDoubleOrNull() ?: 0.0
+                        closes.add(closePrice)
+                    }
+                    if (closes.isNotEmpty()) return@withContext closes
                 }
-                closes
-            } else {
-                emptyList()
+            } catch (_: Exception) {
+                // Try next Binance host
             }
-        } catch (_: Exception) {
-            emptyList()
         }
+        emptyList()
     }
 
     companion object {
         fun formatPrice(price: Double): String {
-            return if (price >= 100.0) {
-                NumberFormat.getIntegerInstance(Locale.US).format(price.toLong())
-            } else if (price >= 1.0) {
-                String.format(Locale.US, "%.2f", price)
-            } else {
-                String.format(Locale.US, "%.4f", price)
+            if (!price.isFinite() || price <= 0.0) return "0.00"
+            return when {
+                price >= 1000.0 -> {
+                    NumberFormat.getIntegerInstance(Locale.US).format(kotlin.math.round(price).toLong())
+                }
+                price >= 100.0 -> {
+                    val nf = NumberFormat.getNumberInstance(Locale.US).apply {
+                        minimumFractionDigits = 2
+                        maximumFractionDigits = 2
+                    }
+                    nf.format(price)
+                }
+                price >= 1.0 -> String.format(Locale.US, "%.2f", price)
+                price >= 0.01 -> String.format(Locale.US, "%.4f", price)
+                price >= 0.0001 -> String.format(Locale.US, "%.6f", price)
+                else -> {
+                    val raw = String.format(Locale.US, "%.8f", price)
+                    raw.trimEnd('0').let { if (it.endsWith('.')) "${it}00" else it }
+                }
             }
         }
 

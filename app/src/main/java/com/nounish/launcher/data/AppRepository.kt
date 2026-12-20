@@ -251,7 +251,7 @@ class AppRepository(
     }
 
     fun launchPackage(keyOrPackage: String) {
-        val app = _apps.value.find { it.key == keyOrPackage || it.packageName == keyOrPackage }
+        val app = AppItem.findByStoredId(_apps.value, keyOrPackage)
         if (app != null) {
             launchApp(app)
         } else {

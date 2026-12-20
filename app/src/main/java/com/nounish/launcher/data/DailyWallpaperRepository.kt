@@ -25,7 +25,11 @@ class DailyWallpaperRepository(private val context: Context) {
     companion object {
         const val MANIFEST_URL = "https://pip.xpp.wtf/xpp.json"
         private const val CACHE_DIR_NAME = "daily_wallpapers"
-        private const val MANIFEST_FILE_NAME = "manifest.json"
+
+        fun resolveManifestUrl(customUrl: String?): String {
+            val normalized = SettingsStore.normalizeHttpUrl(customUrl)
+            return normalized.ifEmpty { MANIFEST_URL }
+        }
     }
 
     private val cacheDir: File
@@ -33,15 +37,21 @@ class DailyWallpaperRepository(private val context: Context) {
             if (!exists()) mkdirs()
         }
 
-    private val manifestFile: File
-        get() = File(cacheDir, MANIFEST_FILE_NAME)
+    private fun manifestFileFor(manifestUrl: String): File {
+        val hash = Integer.toHexString(manifestUrl.hashCode())
+        return File(cacheDir, "manifest_$hash.json")
+    }
 
     /**
      * Loads the cached wallpaper immediately if available on disk for today's index,
      * with zero network delay.
      */
-    fun getCachedWallpaperSync(manualOffset: Int): DailyWallpaperState {
-        val entries = readCachedManifest()
+    fun getCachedWallpaperSync(
+        manualOffset: Int,
+        customManifestUrl: String? = null
+    ): DailyWallpaperState {
+        val targetUrl = resolveManifestUrl(customManifestUrl)
+        val entries = readCachedManifest(targetUrl)
         if (entries.isEmpty()) return DailyWallpaperState()
         val index = computeDailyIndex(entries.size, manualOffset)
         val entry = entries[index]
@@ -55,37 +65,40 @@ class DailyWallpaperRepository(private val context: Context) {
     }
 
     /**
-     * Refreshes the manifest from [MANIFEST_URL] (falling back to cached manifest if offline),
+     * Refreshes the manifest from [resolveManifestUrl] (falling back to cached manifest if offline),
      * computes today's wallpaper index, downloads the .webp to local cache if not already cached,
      * and returns the ready [DailyWallpaperState].
      */
     suspend fun syncTodayWallpaper(
         manualOffset: Int,
-        forceManifestRefresh: Boolean = false
+        forceManifestRefresh: Boolean = false,
+        customManifestUrl: String? = null
     ): DailyWallpaperState = withContext(Dispatchers.IO) {
-        var entries = if (!forceManifestRefresh && isManifestFreshToday()) {
-            readCachedManifest()
+        val targetUrl = resolveManifestUrl(customManifestUrl)
+        val mFile = manifestFileFor(targetUrl)
+        var entries = if (!forceManifestRefresh && isManifestFreshToday(targetUrl)) {
+            readCachedManifest(targetUrl)
         } else {
             emptyList()
         }
 
         if (entries.isEmpty()) {
-            val fetchedJson = fetchString(MANIFEST_URL)
+            val fetchedJson = fetchString(targetUrl)
             if (!fetchedJson.isNullOrBlank()) {
                 val parsed = parseManifest(fetchedJson)
                 if (parsed.isNotEmpty()) {
                     entries = parsed
                     try {
-                        manifestFile.writeText(fetchedJson)
+                        mFile.writeText(fetchedJson)
                     } catch (_: Exception) {
                     }
-                    cleanupStaleFiles(entries)
+                    cleanupStaleFiles(entries, mFile.name)
                 }
             }
         }
 
         if (entries.isEmpty()) {
-            entries = readCachedManifest()
+            entries = readCachedManifest(targetUrl)
         }
 
         if (entries.isEmpty()) {
@@ -127,24 +140,29 @@ class DailyWallpaperRepository(private val context: Context) {
         return currentOffset + delta
     }
 
-    suspend fun getManifestCount(forceManifestRefresh: Boolean = false): Int = withContext(Dispatchers.IO) {
-        if (!forceManifestRefresh && isManifestFreshToday()) {
-            val cached = readCachedManifest()
+    suspend fun getManifestCount(
+        forceManifestRefresh: Boolean = false,
+        customManifestUrl: String? = null
+    ): Int = withContext(Dispatchers.IO) {
+        val targetUrl = resolveManifestUrl(customManifestUrl)
+        val mFile = manifestFileFor(targetUrl)
+        if (!forceManifestRefresh && isManifestFreshToday(targetUrl)) {
+            val cached = readCachedManifest(targetUrl)
             if (cached.isNotEmpty()) return@withContext cached.size
         }
-        val fetchedJson = fetchString(MANIFEST_URL)
+        val fetchedJson = fetchString(targetUrl)
         if (!fetchedJson.isNullOrBlank()) {
             val parsed = parseManifest(fetchedJson)
             if (parsed.isNotEmpty()) {
                 try {
-                    manifestFile.writeText(fetchedJson)
+                    mFile.writeText(fetchedJson)
                 } catch (_: Exception) {
                 }
-                cleanupStaleFiles(parsed)
+                cleanupStaleFiles(parsed, mFile.name)
                 return@withContext parsed.size
             }
         }
-        readCachedManifest().size
+        readCachedManifest(targetUrl).size
     }
 
     private fun computeDailyIndex(size: Int, manualOffset: Int): Int {
@@ -158,16 +176,16 @@ class DailyWallpaperRepository(private val context: Context) {
         return ((raw + size) % size).toInt()
     }
 
-    private fun isManifestFreshToday(): Boolean {
-        val f = manifestFile
+    private fun isManifestFreshToday(manifestUrl: String): Boolean {
+        val f = manifestFileFor(manifestUrl)
         if (!f.exists() || f.length() == 0L) return false
         val ageMs = System.currentTimeMillis() - f.lastModified()
         return ageMs in 0L..6 * 60 * 60 * 1000L // 6 hours
     }
 
-    private fun readCachedManifest(): List<DailyWallpaperEntry> {
+    private fun readCachedManifest(manifestUrl: String): List<DailyWallpaperEntry> {
         return try {
-            val f = manifestFile
+            val f = manifestFileFor(manifestUrl)
             if (!f.exists()) return emptyList()
             parseManifest(f.readText())
         } catch (_: Exception) {
@@ -201,9 +219,9 @@ class DailyWallpaperRepository(private val context: Context) {
         return File(cacheDir, "wp_${safeId}_${urlHash}.webp")
     }
 
-    private fun cleanupStaleFiles(validEntries: List<DailyWallpaperEntry>) {
+    private fun cleanupStaleFiles(validEntries: List<DailyWallpaperEntry>, activeManifestName: String) {
         try {
-            val validNames = validEntries.map { cacheFileFor(it).name }.toSet() + MANIFEST_FILE_NAME
+            val validNames = validEntries.map { cacheFileFor(it).name }.toSet() + activeManifestName
             cacheDir.listFiles()?.forEach { file ->
                 if (file.name !in validNames) {
                     file.delete()

@@ -26,6 +26,8 @@ sealed interface SettingsAction {
     data class ToggleIndexOnRight(val onRight: Boolean) : SettingsAction
     data class ToggleIndexAnimation(val enabled: Boolean) : SettingsAction
     data class ToggleSearchBarAtBottom(val atBottom: Boolean) : SettingsAction
+    data class ToggleAutoFocusSearch(val enabled: Boolean) : SettingsAction
+    data class ToggleSwipeLeftGovernance(val enabled: Boolean) : SettingsAction
 
     // Crypto
     data class ToggleCryptoEnabled(val enabled: Boolean) : SettingsAction
@@ -52,6 +54,7 @@ sealed interface SettingsAction {
     data class UpdateNounsDisplayMode(val mode: String) : SettingsAction
     data class UpdateNounsMaxDisplayCount(val count: Int) : SettingsAction
     data class UpdateNounsStatusFilter(val filter: String) : SettingsAction
+    data class UpdateCustomEthereumRpcUrl(val url: String) : SettingsAction
 
     // Market Layout
     data class ToggleMarketCarouselAutoRotate(val enabled: Boolean) : SettingsAction
@@ -65,6 +68,7 @@ sealed interface SettingsAction {
     data class ToggleLightTheme(val enabled: Boolean) : SettingsAction
     data class ToggleShowWallpaper(val enabled: Boolean) : SettingsAction
     data class ToggleEnableDailyWallpaper(val enabled: Boolean) : SettingsAction
+    data class UpdateDailyWallpaperManifestUrl(val url: String) : SettingsAction
     data object CycleDailyWallpaper : SettingsAction
     data object RandomizeDailyWallpaper : SettingsAction
     data class UpdateDailyWallpaperScaleMode(val mode: String) : SettingsAction
